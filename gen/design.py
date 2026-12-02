@@ -40,7 +40,7 @@ FP = {
     "SJ3": "Jumper:SolderJumper-3_P1.3mm_Bridged12_RoundedPad1.0x1.5mm",
     "SJ2B": "Jumper:SolderJumper-2_P1.3mm_Bridged_RoundedPad1.0x1.5mm",
     "SJ2O": "Jumper:SolderJumper-2_P1.3mm_Open_RoundedPad1.0x1.5mm",
-    "DIP3": "Button_Switch_SMD:SW_DIP_SPSTx03_Slide_6.7x9.18mm_W6.73mm_P2.54mm_LowProfile_JPin",
+    "DIP3": "Button_Switch_SMD:SW_DIP_SPSTx03_Slide_6.7x9.18mm_W8.61mm_P2.54mm_LowProfile",
     "BTN": "Button_Switch_SMD:SW_SPST_PTS810",
     "USBC": "Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12",
     "H2x26": "Connector_PinHeader_2.54mm:PinHeader_2x26_P2.54mm_Vertical",
@@ -290,7 +290,7 @@ add("J8", "Connector_Generic:Conn_01x05", "CAN", "H1x05",
     {"1": "CAN0H", "2": "CAN0L", "3": "GND", "4": "CAN1H", "5": "CAN1L"}, "can")
 
 # --- LEDs
-add(nxt("D"), "Device:LED_Small", "green", "LED", {"1": "LED_PWR_K", "2": "+3V3"}, "led", "3V3 present")
+add(nxt("D"), "Device:LED_Small", "red", "LED", {"1": "LED_PWR_K", "2": "+3V3"}, "led", "3V3 present")
 res("LED_PWR_K", "GND", "1k", group="led")
 add(nxt("D"), "Device:LED_Small", "red", "LED", {"1": "WDTOVF", "2": "LED_WDT_A"}, "led", "lit on WDT overflow")
 res("+5V", "LED_WDT_A", "2k2", group="led")

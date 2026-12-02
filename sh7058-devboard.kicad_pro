@@ -947,7 +947,7 @@
       {
         "filename": "sh7058-devboard.kicad_sch",
         "name": "Root",
-        "uuid": "bcf20806-8c57-439b-80f9-67e1ecb5d040"
+        "uuid": "b3108ed8-f99d-4143-afe4-3012d1225df6"
       }
     ],
     "used_designators": "#FLG1,#PWR1",
@@ -955,7 +955,7 @@
   },
   "sheets": [
     [
-      "bcf20806-8c57-439b-80f9-67e1ecb5d040",
+      "b3108ed8-f99d-4143-afe4-3012d1225df6",
       "Root"
     ]
   ],

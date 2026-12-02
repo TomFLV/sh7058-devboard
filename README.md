@@ -55,3 +55,23 @@ Rev D: routed, DRC clean, schematic parity clean, reviewed against the datasheet
 ## Licences
 SH7058 symbol/footprint and generators: this repo. Stamp XL footprint/symbol: Solder Party, CC0. Stamp XL module design
 (used for its pad map only): CERN-OHL. `rp_ref.pretty`: Raspberry Pi, MIT.
+
+## Ordering from JLCPCB
+Upload these three files from `fab/`:
+- `sh7058-devboard-revD-gerbers.zip`: the board itself, 4 layers.
+- `sh7058-devboard-jlc-bom.csv`: the parts list.
+- `sh7058-devboard-jlc-cpl.csv`: where each part goes.
+
+Every part except U1 (the SH7058) and U10 (the RP2350 Stamp XL) is a JLCPCB part that was in stock on 2026-12-02:
+37 parts, 19 of them basic. Stock changes, so check it again when you order. The table of LCSC numbers is in
+`gen/jlc_bom.py`.
+
+In JLCPCB's placement preview, check the rotation of the ICs, the USB-C socket and the DIP switch. Their CPL angles
+come straight from KiCad, and JLCPCB's part models are sometimes rotated differently.
+
+U1 and U10 are fitted by hand: reflow the SH7058 on the hot plate, then hand-solder the Stamp XL. The hot plate also
+re-melts the parts JLCPCB fitted, so keep it at the profile limit and don't touch the board while it cools.
+
+The 10 MHz crystal is only a fallback; it is not used by default. Its load capacitance is 20 pF and C31/C32 are
+20 pF, which is in the range the SH7058 manual recommends. The frequency may sit a few tens of ppm high, which does
+not matter here.
