@@ -17,10 +17,10 @@ The on-board RP2350B does all of the following:
 | `test/run_tests.sh` | host unit tests (built in a temp dir): MODE_SENSE decoder with leakage/ADC model, CRC32, protocol parser and interlocks incl. the JTAG IR allowlist (mock board), host CLI parsing + dump plausibility |
 | `build/shdev.uf2` | built image. Flash it by holding BOOTSEL, plugging in USB, and copying the file to the RP2350 drive. |
 
-## Build (Atlas)
+## Build
 ```sh
 export PICO_SDK_PATH=$HOME/pico-sdk   # pico-sdk 2.2.0
-taskset -c 0-7 nice -n 19 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 ninja -C build
 ```
 

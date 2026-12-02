@@ -18,6 +18,8 @@ Priorities, in order: never lose that flash, dump it non-destructively, then run
 - Only the balls needed to dump/program are connected. The rest are left open, exactly as Renesas' own PROM
   socket adapter does.
 
+AI agents: read `AGENTS.md` first.
+
 ## Layout of this repo
 | Path | What |
 |---|---|
@@ -31,12 +33,12 @@ Priorities, in order: never lose that flash, dump it non-destructively, then run
 | `VALIDATION_revC.md` | Design review of rev C and the fixes that became rev D. |
 | `VALIDATION_revD.md` | Independent rev D review against the primary datasheets (every finding cited), defects fixed, known limits. |
 | `firmware/` | RP2350 firmware, Python host CLI and a single-file Web Serial UI. |
-| `fab/` | Gerbers/drill zip, BOM, pick-and-place for the last routed revision. |
+| `fab/` | Gerbers/drill zip, BOM, pick-and-place, and JLCPCB BOM/CPL for the current routed board. |
 | `renders/` | Renders of the current routed board. Earlier revisions are in the git history. |
 
 ## Rebuilding
-You need KiCad 10.99/11 (master) with the IPC API, plus [kicad-mcp](https://github.com/) helpers (set
-`KICAD_MCP` to their path) and Freerouting 2.6 (Java 25). Routing used `-mt 32`, pinned to 36 threads.
+You need KiCad 10.99/11 (master) with the IPC API, plus a small KiCad IPC helper module,
+`kicad_mcp_server.py` (not included; set `KICAD_MCP` to its directory) and Freerouting 2.6 (Java 25). Routing used `-mt 32`, pinned to 36 threads.
 ```
 cd gen
 python3 design.py && python3 make_sch.py && python3 verify_netlist.py
