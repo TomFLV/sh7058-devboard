@@ -41,5 +41,24 @@ class T(unittest.TestCase):
         self.assertEqual(zlib.crc32(b"123456789"), 0xCBF43926)
 
 
+    def test_assess(self):
+        self.assertTrue(shdev.assess(b"\xff" * 4096))                      # floating with pull-ups / blank
+        self.assertTrue(shdev.assess(b"\x00" * 4096))
+        self.assertTrue(shdev.assess(bytes([0x12, 0x34]) * 2048))          # few distinct values
+        stuck = bytes((i * 37) & 0x7F for i in range(4096))               # D7 never set
+        self.assertTrue(any("D7=0" in r for r in shdev.assess(stuck)))
+        import random
+        random.seed(1)
+        real = bytes(random.randrange(256) for _ in range(8192)) + b"\xff" * 100000
+        self.assertEqual(shdev.assess(real), [])                          # sparse but real: plausible
+
+    def test_check_dump_ready(self):
+        ok = {"mode": "PROM", "fwe": "0", "clk": "6000000", "bits": "0011", "latched": "0011"}
+        self.assertIsNone(shdev.check_dump_ready(ok))
+        self.assertIn("6 MHz", shdev.check_dump_ready(dict(ok, clk="10000000")))
+        self.assertIn("reset", shdev.check_dump_ready(dict(ok, latched="0110")))
+        self.assertIn("FWE", shdev.check_dump_ready(dict(ok, fwe="1", bits="1011", latched="1011")))
+
+
 if __name__ == "__main__":
     unittest.main()

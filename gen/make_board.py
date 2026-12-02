@@ -21,7 +21,7 @@ PRO = PROJ / "sh7058-devboard.kicad_pro"
 PCB = PROJ / "sh7058-devboard.kicad_pcb"
 NET = PROJ / "gen" / "board.net"
 # rev C: board edges relative to the CPU centre (CPU is not centred; RP2350B zone on the west)
-BL_, BT_, BR_, BB_ = -46.0, -28.0, 38.0, 24.0
+BL_, BT_, BR_, BB_ = -67.5, -28.0, 38.0, 24.0
 W, H = BR_ - BL_, BB_ - BT_
 OX, OY = 100.0, 100.0          # board top-left in sheet coordinates
 CX, CY = OX - BL_, OY - BT_    # CPU centre in sheet coordinates

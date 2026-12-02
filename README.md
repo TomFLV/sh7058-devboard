@@ -1,12 +1,12 @@
 # SH7058 dev / dump board
 
-A 4-layer, 84 × 52 mm carrier board for a Renesas **SH7058** (HD64F7058, BP-272 BGA, SH-2E with 1 MB flash),
+A 4-layer, 105.5 × 52 mm carrier board for a Renesas **SH7058** (HD64F7058, BP-272 BGA, SH-2E with 1 MB flash),
 built to host a chip that was removed from an automotive dashboard and **still holds its original firmware**.
 Priorities, in order: never lose that flash, dump it non-destructively, then run and debug it.
 
 - **Rework-friendly:** every part is on the top side (hot-plate reflow), and nothing but the BGA is inside a
-  31 × 31 mm keep-out ("REWORK ZONE").
-- **One USB-C, one debug engine:** an RP2350B does everything:
+  31 × 31 mm keep-out ("REWORK ZONE"). Assembly order: reflow the SH7058 first, then hand-solder the Stamp XL.
+- **One USB-C, one debug engine:** a Solder Party **RP2350 Stamp XL** module (RP2350B, castellated) does everything:
   - programmer-mode (PROM) dump and program of the user MAT / user-boot MAT;
   - AUD RAM-monitor peek/poke;
   - H-UDI JTAG;
@@ -26,16 +26,17 @@ Priorities, in order: never lose that flash, dump it non-destructively, then run
 | `gen/make_board.py`, `gen/place_fanout.py` | New board, net classes, netlist import, placement, BGA fanout, planes, silk. |
 | `gen/import_route.py` | Imports the Freerouting `.ses`, adds outer GND pours. |
 | `gen/verify_netlist.py` | Checks the generated schematic netlist against the design (expects 0 mismatches). |
-| `lib/` | SH7058 symbol + BP-272 footprint (generated from the HW manual tables); `rp_ref.pretty` = footprints copied from Raspberry Pi's RP2350 Minimal design (MIT, licence included). |
+| `lib/` | SH7058 symbol + BP-272 footprint (generated from the HW manual tables); `stamp.pretty` + `RP2xxx_Stamp.kicad_sym` = Solder Party Stamp footprint/symbol (CC0); `rp_ref.pretty` = footprints from Raspberry Pi's RP2350 Minimal design (MIT, used by the bare-chip variant). |
 | `REWORK_PLAN.md` | Why the board is the way it is (manual references, mode table, dump-path ranking). |
-| `VALIDATION_revC.md` | Full design review of rev C and the fixes that became rev D. |
+| `VALIDATION_revC.md` | Design review of rev C and the fixes that became rev D. |
+| `VALIDATION_revD.md` | Independent rev D review against the primary datasheets (every finding cited), defects fixed, known limits. |
 | `firmware/` | RP2350 firmware, Python host CLI and a single-file Web Serial UI. |
 | `fab/` | Gerbers/drill zip, BOM, pick-and-place for the last routed revision. |
 | `renders/` | Board renders. |
 
 ## Rebuilding
 You need KiCad 10.99/11 (master) with the IPC API, plus [kicad-mcp](https://github.com/) helpers (set
-`KICAD_MCP` to their path) and Freerouting 2.6 (Java 25).
+`KICAD_MCP` to their path) and Freerouting 2.6 (Java 25). Routing used `-mt 32`, pinned to 36 threads.
 ```
 cd gen
 python3 design.py && python3 make_sch.py && python3 verify_netlist.py
@@ -48,5 +49,9 @@ The Renesas hardware manual is not included (copyright). `lib/parse_balls.py` re
 extract of REJ09B0046-0300H, named by `SH7058_MANUAL_TXT`.
 
 ## Status
-Rev D is in progress. Rev C was routed and DRC-clean, but the design review found problems that rev D fixes
-(see `VALIDATION_revC.md`). **Not fabricated or tested yet.**
+Rev D: routed, DRC clean, schematic parity clean, reviewed against the datasheets (see `VALIDATION_revD.md`).
+**Not fabricated or tested yet.** Scope checks still needed on real hardware: AUD timing, EXTAL edges, PROM write-cycle gaps.
+
+## Licences
+SH7058 symbol/footprint and generators: this repo. Stamp XL footprint/symbol: Solder Party, CC0. Stamp XL module design
+(used for its pad map only): CERN-OHL. `rp_ref.pretty`: Raspberry Pi, MIT.

@@ -37,6 +37,7 @@ RING = 15.5           # rework zone half-size: CPU body (+-10.5) + 5 mm
 DEC = 17.3            # decoupling ring (cap centres)
 X5 = -15.4            # In2: +5V region starts here (west of it is +3V3)
 ISLAND = 6.3
+MOD_X, MOD_Y = -51.0, -1.5        # Stamp XL centre; west edge leaves ~3.4 mm for escape vias
 NOTCH = [(-8.2, -1.7, -6.0, -0.3), (-7.6, 5.4, -6.0, 6.6), (4.4, 6.0, 5.6, 7.6)]   # VCC balls J3, U4, U16
 REG3 = [(-ISLAND, -ISLAND, ISLAND, ISLAND), (-16.0, -19.2, 10.8, -ISLAND), (ISLAND, -ISLAND, 10.8, -3.5)] + NOTCH
 REG3_POLY = [(-16.0, -19.2), (10.8, -19.2), (10.8, -3.5), (ISLAND, -3.5), (ISLAND, ISLAND), (-ISLAND, ISLAND),
@@ -139,66 +140,60 @@ for r, ball, net, n in caps:
 
 # ------------------------------------------------------------------ fixed placement (all F.Cu)
 P.update({
-    # --- west: RP2350B debug/dump engine
-    "U10": (-31.0, -13.0, 180),
-    "Y2": (-31.0, -23.6, 180), "U11": (-32.8, 0.6, 0),
-    "SW3": (-41.6, -1.4, 0), "SW4": (-41.6, 3.6, 0),
-    "J5": (-42.35, 12.0, 270), "U3": (-34.4, 12.0, 0),
-    "U12": (-23.6, -0.4, 0), "U13": (-23.6, 10.6, 0),
-    "U5": (-29.6, 12.4, 0), "F1": (-34.6, 19.8, 0),
+    # --- west: Solder Party RP2350 Stamp XL (rot 90: GPIO10-29 face the CPU, GPIO30-47 the west edge -> B.Cu under it)
+    "U10": (MOD_X, MOD_Y, 270),
+    "J5": (-24.4, BT_ + 3.65, 180), "U3": (-24.4, -17.3, 0),
+    "F1": (-17.2, -24.5, 90), "U5": (-21.6, 14.0, 0),
+    "U12": (-28.0, -6.0, 0), "U13": (-28.0, 1.8, 0), "U14": (-28.0, 5.6, 0),
     "U9": (-12.5, 21.2, 0), "U8": (-8.4, 21.2, 0),
     # --- north: clock, PLL, reset supervisor, mode straps
     "Y1": (4.0, -21.8, 0),
-    "U2": (15.6, -21.4, 0),
+    "U2": (15.6, -21.4, 0), "Q1": (12.4, -25.6, 0),
     "SW1": (28.6, -22.6, 90), "J9": (35.6, -19.0, 0),
     # --- east: reset button, LEDs, CAN
     "SW2": (22.4, -13.0, 0),
     "U6": (27.0, -5.6, 0), "U7": (27.0, 5.4, 0), "J8": (36.0, -5.6, 0),
     "FB1": (21.0, 20.4, 0),
 })
-rp_caps = sorted((r for r in grp("debug") if r.startswith("C") and note(r) in ("RP IOVDD",)), key=lambda r: int(r[1:]))
-for i, r in enumerate(rp_caps):                              # north of the RP2350B
-    P[r] = (-36.6 + 1.6 * i, -20.3, 90)
-east_col = [r for r in grp("debug") if note(r) in ("RP DVDD", "RP ADC_AVDD", "RP USB_OTP/QSPI_IOVDD")]
-for i, r in enumerate(east_col):                             # east of the RP2350B
-    P[r] = (-23.7, -17.4 + 1.6 * i, 0)
-for r in grp("debug"):
+col_a = iter([(-34.6, -9.6 + 1.2 * i, 0) for i in range(12)])    # column between the module pads and U12
+col_b = iter([(-22.6, -9.4 + 1.3 * i, 0) for i in range(12)])    # column between U12 and the rework zone
+for r in sorted(grp("debug"), key=lambda r: (r[0], int(re.sub(r"\D", "", r)))):
     n = note(r)
-    pos = {"RP VREG_VIN": (-38.2, -5.6, 90), "RP DVDD out": (-33.0, -5.6, 90),
-           "XOUT series": (-35.4, -22.45, 90), "flash": (-32.8, 4.6, 0),
-           "BOOTSEL": (-41.6, -4.0, 0), "RUN pull-up": (-41.6, 6.2, 0),
-           "TAP held in reset unless driven": (-25.6, 5.1, 0),
-           "AUD held in reset; >= 50k for TXB0108": (-23.6, 5.1, 0),
-           "AUDMD high = RAM monitor mode": (-21.6, 5.1, 0),
-           "U12 VCCA": (-24.6, -4.9, 0), "U12 VCCB": (-22.6, -4.9, 0),
-           "U13 VCCA": (-24.6, 15.1, 0), "U13 VCCB": (-22.6, 15.1, 0)}.get(n)
-    if n == "VREG_AVDD RC":
-        pos = (-31.4, -5.6, 90) if r.startswith("R") else (-29.8, -5.6, 90)
-    elif n == "RP xtal":
-        pos = (-28.2, -23.6, 90) if by_ref[r]["pins"]["1"] == "RP_XIN" else (-33.8, -23.6, 90)   # Y2 at 180: no crossing
-    elif n == "USB series":
-        pos = (-38.6, -8.6, 0) if "RP_DP" in by_ref[r]["pins"].values() else (-38.6, -10.2, 0)
+    pos = {"Stamp +3V3 bulk": (-36.4, -7.4, 90), "Stamp +3V3": (-36.5, -4.9, 90),
+           "U12 VCCA": (-30.6, -11.4, 0), "U12 VCCB": (-25.4, -11.4, 0),
+           "U13 VCCA": (-31.4, 1.8, 90), "U13 VCCB": (-24.6, 1.8, 90),
+           "U14 VCCA": (-31.4, 5.6, 90), "U14 VCCB": (-24.6, 5.6, 90),
+           "MODE_SENSE filter": (-34.6, 12.0, 0), }.get(n)
+    if pos is None and n == "contention limit":
+        pos = next(col_b)
+    elif pos is None and r.startswith("R") and "MODE_SENSE" not in n:
+        pos = next(col_a)
     if pos:
         P[r] = pos
 for r in grp("usb"):
     if "CC1" in by_ref[r]["pins"].values():
-        P[r] = (-34.4, 8.6, 0)
+        P[r] = (-28.4, -17.3, 90)
     elif "CC2" in by_ref[r]["pins"].values():
-        P[r] = (-34.4, 15.4, 0)
+        P[r] = (-20.3, -17.3, 90)
 for r in grp("power"):
     nets_ = set(by_ref[r]["pins"].values())
-    P[r] = (-31.4, 16.6, 0) if "+5V_IN" in nets_ else (-4.8, 21.2, 90)       # LDO input / +5V bulk
+    n = note(r)
+    P[r] = ((-21.6, 19.2, 0) if "AP7361C" in n else (-12.5, 18.6, 0) if "U9 CIN" in n
+            else (-4.8, 21.2, 90))                                       # LDO input / U9 input / +5V bulk
 for r in grp("clock"):
     n = note(r)
     P[r] = {"CL2": (0.2, -21.8, 90), "CL1": (7.7, -21.8, 90), "Rp": (10.3, -21.4, 90),
-            "CPB at A17": (12.0, -21.4, 90), "RP_CLK source termination": (-7.0, -21.8, 90)}.get(n) or \
-        ((-1.6, -21.8, 90) if by_ref[r]["value"] == "XTAL" else (-4.3, -21.8, 90))
+            "CPB at A17": (12.0, -21.4, 90), "RP_CLK source termination": (-36.1, 3.5, 0)}.get(n) or \
+        ((-1.6, -21.8, 90) if by_ref[r]["value"] == "XTAL" else (5.0, -25.6, 0) if by_ref[r]["value"] == "XTAL2"
+         else (-4.3, -21.8, 90))
 mode_r = sorted((r for r in grp("mode") if r.startswith("R")), key=lambda r: int(r[1:]))
 for i, r in enumerate(mode_r):
-    P[r] = (10.0 + 1.4 * i, -25.8, 90)
+    P[r] = (-14.6 + 1.4 * i, -25.8, 90)
 for r in grp("reset"):
     if r.startswith("C"):
         P[r] = (18.4, -21.4, 90)
+    elif r.startswith("R") and note(r) == "Q1 off while RP2350 not driving":
+        P[r] = (12.4, -23.2, 0)
     elif r.startswith("R"):
         P[r] = (20.0, -21.4, 90)
 def led_pair(d_note):
@@ -210,16 +205,13 @@ def led_pair(d_note):
 leds = [(*led_pair("3V3 present"), (26.3, -14.2), (26.3, -11.4)),
         (*led_pair("lit on WDT overflow"), (28.5, -14.2), (28.5, -11.4)),
         (*led_pair("flash writable"), (30.7, -14.2), (30.7, -11.4))]
-P[next(r for r in by_ref if by_ref[r]["value"] == "BAT54J")] = (-20.8, -11.0, 0)
 for i, n in enumerate(("MODE_SENSE weight 8 (1%)", "MODE_SENSE weight 4 (1%)", "MODE_SENSE weight 2 (1%)",
                        "MODE_SENSE weight 1 (1%)", "MODE_SENSE filter")):
     # weights in a column between the reset parts and the DIP (short FWE/MD stubs); filter cap at the RP2350
-    P[next(r for r in by_ref if note(r) == n)] = (22.0, -24.6 + 1.4 * i, 0) if i < 4 else (-23.7, -11.0, 0)
-for r in by_ref:
-    if note(r) == "TXB OE delay":
-        P[r] = (-24.6, 16.6, 0) if r[0] == "R" else (-22.6, 16.6, 0)
-for i, (x, y) in enumerate(((BL_ + 3.5, BT_ + 3.5), (BR_ - 2.9, -11.0), (BR_ - 3.5, BB_ - 3.5),
-                            (BL_ + 3.5, BB_ - 3.0))):      # NE corner is the mode DIP + FWE shunt
+    if i < 4:
+        P[next(r for r in by_ref if note(r) == n)] = (22.0, -24.6 + 1.4 * i, 0)
+for i, (x, y) in enumerate(((-33.7, BT_ + 3.5), (BR_ - 2.9, -11.0), (BR_ - 3.5, BB_ - 3.5),
+                            (-33.7, BB_ - 3.5))):   # west corners are the module; NE is the mode DIP + FWE shunt
     P[f"H{i + 1}"] = (x, y, 0)
 for d, r, pd, pr in leds:
     P[d] = (*pd, 90)
@@ -236,7 +228,6 @@ for r in sorted(grp("can"), key=lambda r: (r[0], int(re.sub(r"\D", "", r)))):
     elif p["value"] == "120":
         P[r] = (32.4, -6.6 if "CAN0H" in p["pins"].values() else 3.4, 90)
 
-P.setdefault("L1", (-35.6, -5.6, 0))         # final spot set by the regulator transplant
 missing = [r for r in by_ref if r not in P]
 assert not missing, missing
 
@@ -326,100 +317,6 @@ for ref, fp in fps.items():
 assert not bad, f"parts inside the rework zone: {bad}"
 
 items = []
-# ------------------------------------------------------------------ RP2350 regulator (rev D: V1, V2, V12)
-# Raspberry Pi's RP2350A Minimal R4 layout (MIT; gen/rp_vreg_ref.json, offsets from the VREG_LX pad, chip at 0 deg)
-# rotated 180 deg about our VREG_LX pad (U10 pin 63; the RP2350B regulator pins 61-67 sit in the same order).
-VREF = json.load(open(Path(__file__).parent / "rp_vreg_ref.json"))
-u10 = fps["U10"]
-assert round(u10.orientation.degrees) % 360 == 180
-upad = {p.number: p for p in u10.definition.pads}
-LXx, LXy = upad["63"].position.x / NM - pz.CX, upad["63"].position.y / NM - pz.CY
-
-
-def T(dx, dy):
-    return LXx - dx, LXy - dy
-
-
-VN = {"/DVDD": upad["65"].net.name, "/VREG_AVDD": upad["61"].net.name, "/VREG_LX": upad["63"].net.name,
-      "/RP_DP": upad["67"].net.name, "/RP_DM": upad["66"].net.name, "GND": "GND", "+3V3": "+3V3"}
-
-
-def one(pred):
-    c = sorted((r for r, p in by_ref.items() if pred(r, p)), key=lambda r: int(re.sub(r"\D", "", r)))
-    assert c, "no part"
-    return c[0]
-
-
-ROLE = {"L1": "L1",
-        "C6": one(lambda r, p: note(r) == "RP VREG_VIN"),
-        "C7": one(lambda r, p: note(r) == "RP DVDD out"),
-        "C9": one(lambda r, p: note(r) == "VREG_AVDD RC" and r[0] == "C"),
-        "R3": one(lambda r, p: note(r) == "VREG_AVDD RC" and r[0] == "R"),
-        "R7": one(lambda r, p: note(r) == "USB series" and "RP_DP" in p["pins"].values()),
-        "R8": one(lambda r, p: note(r) == "USB series" and "RP_DM" in p["pins"].values()),
-        "C12": one(lambda r, p: note(r) == "RP USB_OTP/QSPI_IOVDD")}
-want = {}
-for part in VREF["parts"].values():
-    ours = ROLE[part["ref_ref"]]
-    (n1, _, x1, y1), (n2, _, x2, y2) = [p_[:1] + p_[1:] for p_ in part["pads"]]
-    t1, t2 = T(x1, y1), T(x2, y2)
-    if by_ref[ours]["pins"]["1"] != part["pads"][0][1].lstrip("/"):
-        t1, t2 = t2, t1
-    ang = math.degrees(math.atan2(-(t2[1] - t1[1]), t2[0] - t1[0]))
-    fp = fps[ours]
-    fp.position = v((t1[0] + t2[0]) / 2, (t1[1] + t2[1]) / 2)
-    fp.orientation = Angle.from_degrees(round(ang) % 360)
-    fp.locked = True
-    want[ours] = (t1, t2)
-    P[ours] = ((t1[0] + t2[0]) / 2, (t1[1] + t2[1]) / 2, round(ang) % 360)
-b.update_items([fps[r] for r in want])
-fps = {fp.reference_field.text.value: fp for fp in b.get_footprints()}
-for r, (t1, t2) in want.items():
-    pp = {p.number: (p.position.x / NM - pz.CX, p.position.y / NM - pz.CY) for p in fps[r].definition.pads}
-    mid = lambda a_, b_: ((a_[0] + b_[0]) / 2, (a_[1] + b_[1]) / 2)          # noqa: E731
-    d_ours = (pp["2"][0] - pp["1"][0], pp["2"][1] - pp["1"][1])
-    assert math.dist(mid(pp["1"], pp["2"]), mid(t1, t2)) < 0.01, (r, pp, t1, t2)
-    assert d_ours[0] * (t2[0] - t1[0]) + d_ours[1] * (t2[1] - t1[1]) > 0, (r, "pad order")
-    assert math.dist(pp["1"], t1) < 0.06, (r, "pad pitch differs from the reference by > 0.06 mm")
-for net, x1, y1, x2, y2, w in VREF["tracks"]:
-    tr = Track()
-    tr.start, tr.end = v(*T(x1, y1)), v(*T(x2, y2))
-    tr.width = round(w * NM)
-    tr.layer = BL.BL_F_Cu
-    tr.net = Net(name=VN[net])
-    tr.locked = True
-    items.append(tr)
-for net, x, y, d, dr in VREF["vias"]:
-    via = Via()
-    via.position = v(*T(x, y))
-    via.diameter, via.drill_diameter = round(d * NM), round(dr * NM)
-    via.net = Net(name=VN[net])
-    via.locked = True
-    items.append(via)
-vreg_zones = []
-for z_ in VREF["zones"]:
-    zz = pz.zone(VN[z_["net"]], BL.BL_F_Cu, [T(*p_) for p_ in z_["pts"]], priority=10 + z_["priority"],
-                 name="VREG " + z_["net"].lstrip("/"))
-    cs = zz.proto.copper_settings
-    cs.connection.zone_connection = bt.ZCS_FULL
-    cs.clearance.value_nm = cs.min_thickness.value_nm = 150_000
-    zz.locked = True
-    vreg_zones.append(zz)
-    if z_["priority"] > 1:             # the DSN export drops zones: keep the autorouter off this copper
-        rk = pz.zone("GND", BL.BL_F_Cu, [T(*p_) for p_ in z_["pts"]], name="ROUTE-KEEPOUT")
-        rk.proto.type = bt.ZT_RULE_AREA
-        rk.proto.ClearField("copper_settings")
-        rk.proto.rule_area_settings.keepout_tracks = rk.proto.rule_area_settings.keepout_vias = True
-        vreg_zones.append(rk)
-    if z_["net"] == "/VREG_LX":        # RP2350 datasheet: no copper under LX on the inner layers
-        ko = pz.zone("GND", BL.BL_In1_Cu, [T(*p_) for p_ in z_["pts"]], name="no copper under VREG_LX")
-        ko.proto.type = bt.ZT_RULE_AREA
-        ko.proto.ClearField("copper_settings")
-        ko.layers = [BL.BL_In1_Cu, BL.BL_In2_Cu]
-        ra = ko.proto.rule_area_settings
-        ra.keepout_copper, ra.keepout_tracks, ra.keepout_vias, ra.keepout_pads = True, True, True, False
-        vreg_zones.append(ko)
-b.create_items(vreg_zones)
 for x1, y1, x2, y2, net in fan_tracks:
     t = Track()
     t.start, t.end = v(x1, y1), v(x2, y2)
@@ -459,6 +356,15 @@ for x, y, net in fan_vias + plane_vias:
     via.net = Net(name=net)
     via.locked = True
     items.append(via)
+# keep our copper off the module's underside (it may carry exposed test pads): F.Cu tracks/vias stay out
+# of the area inside its castellated pads
+mk = pz.zone("GND", BL.BL_F_Cu, [(MOD_X - 9.9, MOD_Y - 19.9), (MOD_X + 9.9, MOD_Y - 19.9),
+                                 (MOD_X + 9.9, MOD_Y + 19.9), (MOD_X - 9.9, MOD_Y + 19.9)], name="under Stamp XL")
+mk.proto.type = bt.ZT_RULE_AREA
+mk.proto.ClearField("copper_settings")
+ra_ = mk.proto.rule_area_settings
+ra_.keepout_tracks, ra_.keepout_vias, ra_.keepout_copper = True, True, True
+items.append(mk)
 b.create_items(items)
 
 
@@ -486,22 +392,23 @@ ring.layer = BL.BL_F_SilkS
 ring.attributes.stroke.width = round(0.15 * NM)
 texts.append(ring)
 for x, y, s, a in ((0, -13.6, "REWORK ZONE - KEEP CLEAR", 0), (28.6, -16.6, "1=MD2 2=MD1 3=MD0", 0),
-                   (35.6, -21.0, "FWE", 0), (-37.6, -1.4, "BOOT", 90), (-37.6, 3.6, "RUN", 90),
-                   (22.4, -10.6, "RESET", 0), (-42.0, 18.2, "USB", 0), (36.0, -8.6, "CAN", 0),
-                   (26.3, -9.4, "3V3", 90), (28.5, -9.4, "WDT", 90), (30.7, -9.4, "FWE", 90),
-                   (-31.0, -26.6, "DUMP/AUD/JTAG ENGINE", 0), (-8.0, -25.6, "CPU CLK = RP2350. BLANK RP: CLOSE XTAL, CUT RPCLK", 0)):
+                   (35.6, -21.0, "FWE", 0), (MOD_X, MOD_Y, "RP2350 STAMP XL - SOLDER AFTER CPU REFLOW", 90),
+                   (22.4, -10.6, "RESET", 0), (-25.0, -22.0, "USB", 0), (36.0, -8.6, "CAN", 0),
+                   (26.3, -9.4, "3V3", 90), (28.5, -9.4, "WDT", 90), (30.7, -9.4, "FWE", 90)):
     texts.append(silk(s, x, y, a, h=0.8, w=0.6))
 for i, s in enumerate(("C0H", "C0L", "GND", "C1H", "C1L")):
     texts.append(silk(s, 33.6, -5.6 + 2.54 * i, 0, h=0.8, w=0.55, layer=BL.BL_B_SilkS))
 texts.append(silk("SH7058 DEV BOARD  rev D", -30.0, 6.0, 0, h=1.5, w=1.2, layer=BL.BL_B_SilkS))
 texts.append(silk("all parts top side: hot-plate safe", -30.0, 8.2, 0, h=0.8, w=0.7, layer=BL.BL_B_SilkS))
+texts.append(silk("CPU CLK = RP2350 GPIO47. BLANK RP2350: CLOSE XTAL + XTAL2, CUT RPCLK", -14.0, 12.0, 0, h=0.8,
+                  w=0.6, layer=BL.BL_B_SilkS))
 for i, s in enumerate(("FWE MD2 MD1 MD0  MODE", " 0   1   1   0   2 RUN (DDU), flash locked",
                        " 0   0   1   1   PROM read (RP2350), cannot erase", " 1   1   1   0   6 user program",
                        " 1   0   0   0   8 user boot", " 1   1   0   0   4 BOOT: host ERASES ALL",
                        "POWER OFF TO CHANGE.  PVCC1 = VCC = 3.3 V")):
     texts.append(silk(s, 37.0, 10.0 + 1.1 * i, 0, h=0.8, w=0.6, layer=BL.BL_B_SilkS, center=False))
 b.create_items(texts)
-SHOW = {"U1", "U10", "U11", "U12", "U13", "J5", "J8", "SW1", "SW2", "SW3", "SW4", "Y1"}
+SHOW = {"U1", "U12", "U13", "U14", "J5", "J8", "SW1", "SW2", "Y1", "U5"}
 for ref, fp in fps.items():
     fp.reference_field.visible = ref in SHOW
 b.update_items(list(fps.values()))

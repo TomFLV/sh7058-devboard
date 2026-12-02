@@ -6,12 +6,16 @@
   shdev.py peek l FFFF8000            # AUD RAM-monitor read (b/w/l)
   shdev.py poke b FFFF8000 5A
   shdev.py idcode
-  shdev.py raw "fstatus"
+  shdev.py reset                      # firmware reset; asks for typed confirmation if FWE is high in mode 4/6/8
+  shdev.py clk auto|10m|6m|off
+  shdev.py raw "fstatus"              # raw refuses arm/erase/prog: no destructive path without confirmation
 Port: --port, else $SHDEV_PORT, else the first ttyACM whose USB interface is "shdev control".
 """
-import argparse, hashlib, os, sys, time, zlib
+import argparse, hashlib, math, os, sys, time, zlib
 
 MAT_SIZE = {"user": 0x100000, "boot": 0x2000}
+ARM_TOKEN = "I-ACCEPT-FLASH-WRITE"
+RAW_FORBIDDEN = ("arm", "erase", "prog")
 
 
 class ShdevError(Exception):
@@ -53,6 +57,49 @@ def assemble(lines, base, length):
     return bytes(buf)
 
 
+def assess(data):
+    """Reasons a dump looks like a floating/stuck bus rather than real flash contents (empty list = plausible)."""
+    reasons = []
+    if not data:
+        return ["empty"]
+    hist = [0] * 256
+    for b in data:
+        hist[b] += 1
+    distinct = sum(1 for h in hist if h)
+    if distinct == 1:
+        reasons.append(f"every byte is 0x{data[0]:02x} (floating/undriven bus, or a blank MAT)")
+    elif distinct < 16:
+        reasons.append(f"only {distinct} distinct byte values")
+    if distinct > 1:
+        orv = andv = data[0]
+        for b in data:
+            orv |= b
+            andv &= b
+        stuck = [f"D{i}={1 if andv >> i & 1 else 0}" for i in range(8) if (orv ^ andv) >> i & 1 == 0]
+        if stuck:
+            reasons.append("data line(s) never change: " + ", ".join(stuck))
+    return reasons
+
+
+def entropy(data):
+    hist = [0] * 256
+    for b in data:
+        hist[b] += 1
+    n = len(data)
+    return -sum(h / n * math.log2(h / n) for h in hist if h)
+
+
+def check_dump_ready(st):
+    """Return None if the status allows a programmer-mode read, else the reason."""
+    if st.get("mode") != "PROM" or st.get("fwe") != "0":
+        return f"switches read mode={st.get('mode')} fwe={st.get('fwe')}; need PROM with FWE off"
+    if st.get("clk") != "6000000":
+        return f"clock is {st.get('clk')} Hz; programmer mode needs 6 MHz (clk auto or clk 6m)"
+    if st.get("latched") != st.get("bits"):
+        return f"switches {st.get('bits')} differ from those latched at the last reset ({st.get('latched')}): run 'reset'"
+    return None
+
+
 def find_port():
     if os.environ.get("SHDEV_PORT"):
         return os.environ["SHDEV_PORT"]
@@ -82,11 +129,16 @@ class Shdev:
             if ln.startswith("OK") or ln.startswith("ERR"):
                 return
 
-    def cmd(self, cmd):
-        last = list(self.lines(cmd))[-1]
-        if last.startswith("ERR"):
-            raise ShdevError(last)
-        return last
+    def cmd(self, cmd, busy_wait_s=3.0):
+        end = time.time() + busy_wait_s
+        while True:
+            last = list(self.lines(cmd))[-1]
+            if last.startswith("ERR 11 ") and time.time() < end:   # SH7058 still coming out of reset
+                time.sleep(0.2)
+                continue
+            if last.startswith("ERR"):
+                raise ShdevError(last)
+            return last
 
     def read(self, mat, addr, length, progress=None):
         out = []
@@ -97,10 +149,13 @@ class Shdev:
         return assemble(out, addr, length)
 
 
-def cmd_dump(dev, mat, path):
+def cmd_dump(dev, mat, path, force=False):
     st = parse_status(dev.cmd("status"))
-    if st.get("mode") != "PROM" or st.get("fwe") != "0":
-        raise ShdevError(f"switches read mode={st.get('mode')} fwe={st.get('fwe')}; need PROM with FWE off")
+    why = check_dump_ready(st)
+    if why:
+        raise ShdevError(why)
+    if int(st.get("ready_in_ms", "0")) > 0:
+        time.sleep(int(st["ready_in_ms"]) / 1000 + 0.05)
     n = MAT_SIZE[mat]
     passes = []
     for i in (1, 2):
@@ -116,11 +171,47 @@ def cmd_dump(dev, mat, path):
         with open(path + ".pass2", "wb") as f:
             f.write(passes[1][0])
         raise ShdevError(f"passes DIFFER (first at {bad:#x}); both saved as {path}.pass1/.pass2. Check contacts/clock.")
+    data, h = passes[0]
+    bad = assess(data)
+    if bad:
+        print("!" * 72 + "\nWARNING: this dump does NOT look like real flash contents:", file=sys.stderr)
+        for r in bad:
+            print("  - " + r, file=sys.stderr)
+        print(f"  (entropy {entropy(data):.2f} bits/byte)\n" + "!" * 72, file=sys.stderr)
+        if not force:
+            with open(path + ".suspect", "wb") as f:
+                f.write(data)
+            raise ShdevError(f"refused to save as good; raw data kept in {path}.suspect (use --force if the MAT "
+                             f"really is blank)")
     with open(path, "wb") as f:
-        f.write(passes[0][0])
+        f.write(data)
     with open(path + ".sha256", "w") as f:
-        f.write(f"{passes[0][1]}  {os.path.basename(path)}\n")
-    print(f"OK {path}  sha256 {passes[0][1]}  (2 identical passes)")
+        f.write(f"{h}  {os.path.basename(path)}" + ("  # FORCED: failed plausibility check" if bad else "") + "\n")
+    print(f"OK {path}  sha256 {h}  (2 identical passes, entropy {entropy(data):.2f} bits/byte)"
+          + ("  [FORCED, see warnings]" if bad else ""))
+
+
+def confirm_typed(phrase):
+    try:
+        got = input(f"Type exactly '{phrase}' to continue: ")
+    except EOFError:
+        return False
+    return got.strip() == phrase
+
+
+def cmd_resetlike(dev, line):
+    try:
+        dev.cmd(line)
+    except ShdevError as e:
+        if not str(e).startswith("ERR 3 "):
+            raise
+        print("FWE is HIGH in a CPU-running mode (4/6/8): a reset/clock change could interrupt the SH7058 while it "
+              "writes its own flash.", file=sys.stderr)
+        if not confirm_typed("RESET WITH FWE HIGH"):
+            raise ShdevError("not confirmed")
+        dev.cmd("arm " + ARM_TOKEN)
+        dev.cmd(line)
+    print("OK")
 
 
 def main(argv=None):
@@ -129,6 +220,9 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="op", required=True)
     sub.add_parser("status")
     d = sub.add_parser("dump"); d.add_argument("mat", choices=MAT_SIZE); d.add_argument("out")
+    d.add_argument("--force", action="store_true", help="save even if the dump looks like a floating bus / blank")
+    rs = sub.add_parser("reset"); rs.add_argument("ms", nargs="?", default="a")
+    ck = sub.add_parser("clk"); ck.add_argument("sel", choices=["auto", "10m", "6m", "off"])
     p = sub.add_parser("peek"); p.add_argument("size", choices="bwl"); p.add_argument("addr")
     q = sub.add_parser("poke"); q.add_argument("size", choices="bwl"); q.add_argument("addr"); q.add_argument("value")
     sub.add_parser("idcode")
@@ -142,8 +236,16 @@ def main(argv=None):
                 print(f"{k:10} {v}")
             if st.get("fwe") == "1":
                 print("WARNING: FWE is HIGH - flash is writable", file=sys.stderr)
+            if st.get("latched") != st.get("bits"):
+                print("NOTE: switches differ from the mode latched at the last reset - run 'reset'", file=sys.stderr)
+            print("NOTE: the clock shown is RP_CLK. If the XTAL+XTAL2 jumpers are closed and RPCLK is cut, the "
+                  "SH7058 runs from the 10 MHz crystal and the 6 MHz interlock cannot see it.", file=sys.stderr)
         elif a.op == "dump":
-            cmd_dump(dev, a.mat, a.out)
+            cmd_dump(dev, a.mat, a.out, a.force)
+        elif a.op == "reset":
+            cmd_resetlike(dev, f"reset {a.ms}")
+        elif a.op == "clk":
+            cmd_resetlike(dev, f"clk {a.sel}")
         elif a.op == "peek":
             print(dev.cmd(f"aud read {a.size} {a.addr}")[3:])
         elif a.op == "poke":
@@ -152,6 +254,8 @@ def main(argv=None):
             v = int(dev.cmd("jtag idcode")[3:], 16)
             print(f"{v:08x}" + ("  (SH7058 SDIDR, as expected)" if v == 0x001D200F else "  (UNEXPECTED; SH7058 = 001d200f)"))
         elif a.op == "raw":
+            if a.line.split()[:1] and a.line.split()[0].lower() in RAW_FORBIDDEN:
+                raise ShdevError("raw refuses arm/erase/prog: use the web UI (typed confirmation) for flash writes")
             for ln in dev.lines(a.line):
                 print(ln)
     except ShdevError as e:

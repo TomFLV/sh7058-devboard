@@ -83,7 +83,7 @@ SYSTEM = {"EXTAL": "XTAL_IN", "XTAL": "XTAL_OUT", "RES": "~{RES}", "HSTBY": "HST
 
 NEEDED = ({f"PE{i}" for i in range(16)} | {f"PF{i}" for i in range(4)} | {f"PH{i}" for i in range(8)} |
           {"PL2", "PL9", "PL12", "PC0", "PC1", "PB10", "PB11", "PD13", "PG0", "PL10", "PL11", "PF8", "PF15",
-           "NMI", "WDTOVF"})
+           "NMI", "WDTOVF", "PF11", "PF12", "PF13"})
 
 
 def port_net(name):
@@ -136,18 +136,23 @@ cap("PLLVCC", "GND", "100n", group="clock", note="CPB at A17")
 
 # --- crystal (Fig. 5.4, Rd = 0 at 10 MHz)
 add(nxt("Y"), "Device:Crystal_GND24_Small", "10MHz", "XTAL",
-    {"1": "XTAL_Y", "3": "XTAL_OUT", "2": "GND", "4": "GND"}, "clock", "AT-cut, CL 18-20 pF, ESR <= 50R")
+    {"1": "XTAL_Y", "3": "XTAL_Y2", "2": "GND", "4": "GND"}, "clock", "AT-cut, CL 18-20 pF, ESR <= 50R")
 cap("XTAL_Y", "GND", "20p", group="clock", note="CL2")
 add(nxt("JP"), "Jumper:SolderJumper_2_Open", "XTAL", "SJ2O", {"1": "XTAL_Y", "2": "XTAL_IN"}, "clock",
     "fallback: close (and cut RPCLK) to run from the 10 MHz crystal")
 add(nxt("JP"), "Jumper:SolderJumper_2_Bridged", "RPCLK", "SJ2B", {"1": "RP_CLK_S", "2": "XTAL_IN"}, "clock",
     "default: EXTAL driven by RP2350 GPIO47 (10 MHz run / 6 MHz PROM, Table 23.13)")
 res("RP_CLK", "RP_CLK_S", "33", group="clock", note="RP_CLK source termination")
-cap("XTAL_OUT", "GND", "20p", group="clock", note="CL1")
+cap("XTAL_Y2", "GND", "20p", group="clock", note="CL1")
+add(nxt("JP"), "Jumper:SolderJumper_2_Open", "XTAL2", "SJ2O", {"1": "XTAL_Y2", "2": "XTAL_OUT"}, "clock",
+    "fallback: close together with XTAL; open keeps the XTAL pin <= 10 pF (s5.3.2)")
 
 # --- system straps
 res("+3V3", "HSTBY", "10k", group="mode")
-res("+3V3", "NMI", "10k", group="mode")
+res("NMI", "GND", "10k", group="mode", note="NMI = Vss in programmer mode (Table 1.3); edge-triggered, idle low")
+res("+3V3", "PF11", "10k", group="mode", note="PF11/CS1 = Vcc in programmer mode (Table 1.3)")
+res("+3V3", "PF12", "10k", group="mode", note="PF12/CS2 = Vcc in programmer mode (Table 1.3)")
+res("PF13", "GND", "10k", group="mode", note="PF13/CS3 = Vss in programmer mode (Table 1.3)")
 res("+3V3", "MD2", "10k", group="mode", note="MD2 = 1 unless DIP ON")
 res("+3V3", "MD1", "10k", group="mode", note="MD1 = 1 unless DIP ON")
 res("MD0", "GND", "10k", group="mode", note="MD0 = 0 unless DIP ON")
@@ -161,24 +166,26 @@ add("J9", "Connector_Generic:Conn_01x02", "FLASH WRITE", "Connector_PinHeader_2.
     {"1": "+3V3", "2": "FWE"}, "mode", "shunt = FWE high (flash writable)")
 
 # --- reset: MAX811M (4.38 V on switched +5V) drives RES; ~MR from button or RP2350 GPIO43
-add("U2", "Power_Supervisor:MAX811MEUS-T", "MAX811MEUS-T", "Package_TO_SOT_SMD:SOT-143",
-    {"1": "GND", "2": "~{RES}", "3": "~{MR}", "4": "+5V"}, "reset", "4.38 V on switched +5V: RES releases last")
+add("U2", "Power_Supervisor:MAX811LEUS-T", "MAX811LEUS-T", "Package_TO_SOT_SMD:SOT-143",
+    {"1": "GND", "2": "~{RES}", "3": "~{MR}", "4": "+5V"}, "reset", "4.63 V on switched +5V (PVCC2 >= 4.5 V, Table 27.4): RES releases last")
 cap("+5V", "GND", "100n", group="reset")
 res("~{RES}", "GND", "100k", group="reset", note="holds RES low while U2 is unpowered")
 add(nxt("SW"), "Switch:SW_Push", "RESET", "BTN", {"1": "~{MR}", "2": "GND"}, "reset")
 
-# ------------------------------------------------------------------ rev C: integrated RP2350B debug/dump engine
-# Only the balls needed to dump/program are connected (user decision: unused balls left open).
-# RP2350B GPIO map (PIO-friendly, contiguous):
-#   GPIO0-19 = A0-A19 (PE0-15, PF0-3)      GPIO20-27 = D0-D7 (PH0-7)       programmer-mode PROM bus, 3.3 V direct
-#   GPIO28-30 = CE/OE/WE (PL2/PL12/PL9)    via U13 TXB0108 (PVCC2 5 V domain)
-#   GPIO31-37 = AUDCK AUDSYNC AUDATA0-3 AUDRST   via U12 TXB0108 (AUD is PVCC2 5 V domain, AUDRST needs >= 4.5 V)
-#   GPIO38-42 = TCK TMS TDI TDO TRST (H-UDI, VCC 3.3 V domain, direct)
-#   GPIO43 = reset out (BAT54 to ~MR)      GPIO44/45 = UART0 TX/RX -> RxD1/TxD1 (PC1/PC0) via U13
-#   GPIO46 = FWE sense (3.3 V)             GPIO47 = status LED
-# RP2350 support circuit per "Hardware design with RP2350" (RP-008280-DS-2) s2-5: 4.7u VREG_VIN/DVDD,
-# 33R+4.7u VREG_AVDD, 3.3 uH AOTA-B201610S3R3-101-T (polarity!), 100n per supply pin, ABM8-272-T3 12 MHz
-# with 15p + 1k on XOUT, 27R USB series, 1k BOOTSEL on QSPI_SS.
+# ------------------------------------------------------------------ rev D: RP2350B debug/dump engine = Solder Party RP2350 Stamp XL
+# Module (CERN-OHL, footprint CC0) carries the RP2350B, regulator, 12 MHz crystal, 16 MB flash, 27R USB series,
+# BOOTSEL/RESET buttons. Its ME6211 LDO is DISABLED (LDO_EN = GND): the whole board runs from one +3V3 (U5), so the
+# RP2350 and the SH7058 cannot back-power each other. Module +5V pin = +5V_IN keeps ME6211 VIN > VOUT (abs max
+# VOUT <= VIN + 0.3). Pad map taken from the module's own PCB (rp2350_stamp_xl_hw).
+# GPIO map:
+#   GPIO0-19 = A0-A19 (PE0-15, PF0-3)      GPIO20-27 = D0-D7 (PH0-7)       programmer-mode bus, 3.3 V direct
+#   GPIO28-30 = CE/OE/WE (PL2/PL12/PL9)    via U12 SN74LVC8T245 (A->B) + 1k (PVCC2 port pins)
+#   GPIO31/32 = AUDCK/AUDSYNC via U12      GPIO33-36 = AUDATA0-3 via U13/U14 SN74LVC2T45 (DIR = GPIO42)
+#   GPIO37 = ~TRST (direct, VCC domain) and AUDRST (via U12): debug-block reset, 1k pull-down
+#   GPIO38-41 = TCK TMS TDI TDO (direct)   GPIO42 = AUD_DIR
+#   GPIO43 = RST_DRV -> Q1 2N7002 pulls ~MR low (GPIO never sees the MAX811 5 V pull-up)
+#   GPIO44 = UART0 TX -> U12 -> 1k -> PC1/RxD1      GPIO45 = UART0 RX <- 10k/20k divider <- PC0/TxD1
+#   GPIO46 = MODE_SENSE (ADC6)             GPIO47 = RP_CLK -> EXTAL
 RPN = {}
 for i in range(16):
     RPN[i] = f"PE{i}"
@@ -187,52 +194,19 @@ for i in range(4):
 for i in range(8):
     RPN[20 + i] = f"PH{i}"
 RPN.update({28: "R_CE", 29: "R_OE", 30: "R_WE", 31: "R_AUDCK", 32: "R_AUDSYNC", 33: "R_AUDATA0", 34: "R_AUDATA1",
-            35: "R_AUDATA2", 36: "R_AUDATA3", 37: "R_AUDRST", 38: "TCK", 39: "TMS", 40: "TDI", 41: "TDO",
-            42: "~{TRST}", 43: "R_RST", 44: "R_TX", 45: "R_RX", 46: "MODE_SENSE", 47: "RP_CLK"})
-RP_GPIO_PIN = {0: 77, 1: 78, 2: 79, 3: 80, 4: 1, 5: 2, 6: 3, 7: 4, 8: 6, 9: 7, 10: 8, 11: 9, 12: 11, 13: 12, 14: 13,
-               15: 14, 16: 16, 17: 17, 18: 18, 19: 19, 20: 20, 21: 21, 22: 22, 23: 23, 24: 25, 25: 26, 26: 27,
-               27: 28, 28: 36, 29: 37, 30: 38, 31: 39, 32: 40, 33: 42, 34: 43, 35: 44, 36: 45, 37: 46, 38: 47,
-               39: 48, 40: 49, 41: 52, 42: 53, 43: 54, 44: 55, 45: 56, 46: 57, 47: 58}
-rp = {str(RP_GPIO_PIN[g]): n for g, n in RPN.items()}
-for p in (5, 15, 24, 29, 41, 50, 60, 76):
-    rp[str(p)] = "+3V3"                                   # IOVDD
-for p in (10, 32, 51):
-    rp[str(p)] = "DVDD"
-rp.update({"30": "RP_XIN", "31": "RP_XOUT", "33": None, "34": None, "35": "RP_RUN",
-           "59": "+3V3", "61": "VREG_AVDD", "62": "GND", "63": "VREG_LX", "64": "+3V3", "65": "DVDD",
-           "66": "RP_DM", "67": "RP_DP", "68": "+3V3", "69": "+3V3",
-           "70": "QSPI_SD3", "71": "QSPI_SCLK", "72": "QSPI_SD0", "73": "QSPI_SD2", "74": "QSPI_SD1",
-           "75": "QSPI_SS", "81": "GND"})
-assert len(rp) == 81, len(rp)
-add("U10", "MCU_RaspberryPi:RP2350B", "RP2350B", "Package_DFN_QFN:QFN-80-1EP_10x10mm_P0.4mm_EP3.4x3.4mm_ThermalVias",
-    rp, "debug", "dump/program engine: PROM mode, AUD, H-UDI JTAG, SCI1 UART over one USB")
-for i in range(8):
-    cap("+3V3", "GND", "100n", group="debug", note="RP IOVDD")
-for i in range(3):
-    cap("DVDD", "GND", "100n", group="debug", note="RP DVDD")
-cap("+3V3", "GND", "100n", group="debug", note="RP ADC_AVDD")
-cap("+3V3", "GND", "100n", group="debug", note="RP USB_OTP/QSPI_IOVDD")
-cap("+3V3", "GND", "4.7u", fp="rp_ref:generic_capc1005x50_wide", group="debug", note="RP VREG_VIN")
-cap("DVDD", "GND", "4.7u", fp="rp_ref:generic_capc1005x50_wide", group="debug", note="RP DVDD out")
-res("+3V3", "VREG_AVDD", "33", group="debug", note="VREG_AVDD RC")
-cap("VREG_AVDD", "GND", "4.7u", group="debug", note="VREG_AVDD RC")
-add("L1", "Device:L_Small", "3.3uH AOTA-B201610S3R3-101-T", "rp_ref:abracon_aota-b201610s3r3-101-t",
-    {"1": "DVDD", "2": "VREG_LX"}, "debug", "polarity dot per RP2350 datasheet layout section")
-add("Y2", "Device:Crystal_GND24_Small", "12MHz ABM8-272-T3", "Crystal:Crystal_SMD_3225-4Pin_3.2x2.5mm",
-    {"1": "RP_XIN", "3": "RP_XTAL", "2": "GND", "4": "GND"}, "debug")
-cap("RP_XIN", "GND", "15p", group="debug", note="RP xtal")
-cap("RP_XTAL", "GND", "15p", group="debug", note="RP xtal")
-res("RP_XOUT", "RP_XTAL", "1k", group="debug", note="XOUT series")
-add("U11", "Memory_Flash:W25Q16JVSS", "W25Q16JVSS", "Package_SO:SOIC-8_5.3x5.3mm_P1.27mm",
-    {"1": "QSPI_SS", "2": "QSPI_SD1", "3": "QSPI_SD2", "4": "GND", "5": "QSPI_SD0", "6": "QSPI_SCLK",
-     "7": "QSPI_SD3", "8": "+3V3"}, "debug")
-cap("+3V3", "GND", "100n", group="debug", note="flash")
-res("QSPI_SS", "BOOTSEL_K", "1k", group="debug", note="BOOTSEL")
-add(nxt("SW"), "Switch:SW_Push", "BOOTSEL", "BTN", {"1": "BOOTSEL_K", "2": "GND"}, "debug")
-res("+3V3", "RP_RUN", "10k", group="debug", note="RUN pull-up")
-add(nxt("SW"), "Switch:SW_Push", "RP_RESET", "BTN", {"1": "RP_RUN", "2": "GND"}, "debug")
-res("RP_DP", "USB_DP", "27", group="debug", note="USB series")
-res("RP_DM", "USB_DM", "27", group="debug", note="USB series")
+            35: "R_AUDATA2", 36: "R_AUDATA3", 37: "~{TRST}", 38: "TCK", 39: "TMS", 40: "TDI", 41: "TDO",
+            42: "AUD_DIR", 43: "RST_DRV", 44: "R_TX", 45: "R_RX", 46: "MODE_SENSE", 47: "RP_CLK"})
+STAMP_PAD = {g: g + 1 for g in range(30)}                 # pads 1-30 = GPIO0-29
+STAMP_PAD.update({g: g + 11 for g in range(30, 48)})      # pads 41-58 = GPIO30-47
+st = {str(STAMP_PAD[g]): n for g, n in RPN.items()}
+st.update({"31": "GND", "32": None, "33": "+5V_IN", "34": "+3V3", "35": "USB_DM", "36": "USB_DP",
+           "37": None, "38": None, "39": None, "40": None, "59": None, "60": "GND"})
+assert len(st) == 60, len(st)
+add("U10", "RP2xxx_Stamp:RP2350_Stamp_XL", "RP2350 Stamp XL", "stamp:RP2xxx_Stamp_XL_SMD", st, "debug",
+    "Solder Party RP2350 Stamp XL; pad 60 LDO_EN = GND (module LDO off), 37/38 SWD, 39 RESET, 40 BOOTSEL open")
+cap("+3V3", "GND", "10u", "C0603", group="debug", note="Stamp +3V3 bulk")
+cap("+3V3", "GND", "100n", group="debug", note="Stamp +3V3")
+
 # MODE_SENSE (V4): conductance-weighted sum of FWE/MD2/MD1/MD0 into ADC6, decoded by the firmware
 res("FWE", "MODE_SENSE", "100k", group="debug", note="MODE_SENSE weight 8 (1%)")
 res("MD2", "MODE_SENSE", "200k", group="debug", note="MODE_SENSE weight 4 (1%)")
@@ -240,29 +214,41 @@ res("MD1", "MODE_SENSE", "402k", group="debug", note="MODE_SENSE weight 2 (1%)")
 res("MD0", "MODE_SENSE", "806k", group="debug", note="MODE_SENSE weight 1 (1%)")
 cap("MODE_SENSE", "GND", "10n", group="debug", note="MODE_SENSE filter")
 
-# level translators to the 5 V (PVCC2) domain; TXB0108: keep pulls on its I/Os >= 50k
-add("U12", "Logic_LevelTranslator:TXB0108PW", "TXB0108PW", "Package_SO:TSSOP-20_4.4x6.5mm_P0.65mm",
-    {"1": "R_AUDCK", "3": "R_AUDSYNC", "4": "R_AUDATA0", "5": "R_AUDATA1", "6": "R_AUDATA2", "7": "R_AUDATA3",
-     "8": "R_AUDRST", "9": None, "2": "+3V3", "10": "TXB_OE", "11": "GND", "19": "+5V",
-     "20": "AUDCK", "18": "AUDSYNC", "17": "AUDATA0", "16": "AUDATA1", "15": "AUDATA2", "14": "AUDATA3",
-     "13": "AUDRST", "12": None}, "debug", "AUD 3.3 <-> 5 V")
-add("U13", "Logic_LevelTranslator:TXB0108PW", "TXB0108PW", "Package_SO:TSSOP-20_4.4x6.5mm_P0.65mm",
-    {"1": "R_CE", "3": "R_OE", "4": "R_WE", "5": "R_TX", "6": "R_RX", "7": None, "8": None, "9": None,
-     "2": "+3V3", "10": "TXB_OE", "11": "GND", "19": "+5V",
-     "20": "PL2", "18": "PL12", "17": "PL9", "16": "PC1", "15": "PC0", "14": None, "13": None, "12": None},
-    "debug", "PROM CE/OE/WE + SCI1 3.3 <-> 5 V")
-for u in ("U12", "U13"):
+# level translation to the 5 V (PVCC2) domain: push-pull SN74LVC translators (TI SCES584 / SCES515).
+# Outputs that may meet a port pin the SH7058 drives in MCU modes (PL2/PL9/PL12/PC1) get 1k series resistors.
+add("U12", "Logic_LevelTranslator:SN74LVC8T245", "SN74LVC8T245PWR", "Package_SO:TSSOP-24_4.4x7.8mm_P0.65mm",
+    {"1": "+3V3", "2": "+3V3", "3": "R_CE", "4": "R_OE", "5": "R_WE", "6": "R_AUDCK", "7": "R_AUDSYNC",
+     "8": "~{TRST}", "9": "R_TX", "10": "GND", "11": "GND", "12": "GND", "13": "GND",
+     "21": "CE_B", "20": "OE_B", "19": "WE_B", "18": "AUDCK", "17": "AUDSYNC", "16": "AUDRST", "15": "TX_B",
+     "14": None, "22": "GND", "23": "+5V", "24": "+5V"}, "debug",
+    "A->B fixed (DIR = VCCA); outputs Hi-Z while either supply is off (Ioff / VCC isolation)")
+res("CE_B", "PL2", "1k", group="debug", note="contention limit")
+res("OE_B", "PL12", "1k", group="debug", note="contention limit")
+res("WE_B", "PL9", "1k", group="debug", note="contention limit")
+res("TX_B", "PC1", "1k", group="debug", note="contention limit")
+for i, ref in ((0, "U13"), (2, "U14")):
+    add(ref, "Logic_LevelTranslator:SN74LVC2T45DCUR", "SN74LVC2T45DCUR", "Package_SO:VSSOP-8_2.3x2mm_P0.5mm",
+        {"1": "+3V3", "2": f"R_AUDATA{i}", "3": f"R_AUDATA{i + 1}", "4": "GND", "5": "AUD_DIR",
+         "7": f"AUDATA{i}", "6": f"AUDATA{i + 1}", "8": "+5V"}, "debug", "AUDATA, DIR high = RP -> SH")
+for u in ("U12", "U13", "U14"):
     cap("+3V3", "GND", "100n", group="debug", note=f"{u} VCCA")
     cap("+5V", "GND", "100n", group="debug", note=f"{u} VCCB")
-
-# AUD / H-UDI straps
-res("~{TRST}", "GND", "10k", group="debug", note="TAP held in reset unless driven")
-res("AUDRST", "GND", "100k", group="debug", note="AUD held in reset; >= 50k for TXB0108")
+# SCI1 TxD1 (5 V) -> RP2350 GPIO45: divider (3.33 V nominal)
+res("PC0", "R_RX", "10k", group="debug", note="TxD1 divider top")
+res("R_RX", "GND", "20k", group="debug", note="TxD1 divider bottom")
+# defaults while the RP2350 is in reset/boot (its pads come up with pull-downs)
+for n in ("R_CE", "R_OE", "R_WE", "R_TX", "R_AUDSYNC"):
+    res("+3V3", n, "10k", group="debug", note="idle high while RP2350 not driving")
+res("R_AUDCK", "GND", "100k", group="debug", note="idle low")
+res("AUD_DIR", "GND", "100k", group="debug", note="default SH -> RP (RP never drives AUDATA unless asked)")
+res("~{TRST}", "GND", "1k", group="debug",
+    note="TAP and AUD held in reset unless driven: beats the 350 uA internal TRST pull-up (VIL 0.5 V)")
 res("+5V", "AUDMD", "10k", group="debug", note="AUDMD high = RAM monitor mode")
 
-# reset from the debug engine: diode keeps U2's 5 V MR pull-up off the 3.3 V GPIO
-add(nxt("D"), "Device:D_Schottky_Small", "BAT54J", "SOD323", {"1": "R_RST", "2": "~{MR}"}, "reset",
-    "RP2350 GPIO43 pulls ~MR low")
+# reset from the debug engine: N-MOSFET, so the GPIO never sees U2's 5 V ~MR pull-up
+add("Q1", "Transistor_FET:2N7002", "2N7002", "Package_TO_SOT_SMD:SOT-23", {"1": "RST_DRV", "2": "GND", "3": "~{MR}"},
+    "reset", "RP2350 GPIO43 high = SH7058 reset")
+res("RST_DRV", "GND", "100k", group="reset", note="Q1 off while RP2350 not driving")
 
 # --- USB-C: power + RP2350 USB
 add("J5", "Connector:USB_C_Receptacle_USB2.0_16P", "USB-C", "USBC",
@@ -276,13 +262,14 @@ add("U3", "Power_Protection:USBLC6-2SC6", "USBLC6-2SC6", "Package_TO_SOT_SMD:SOT
 add(nxt("F"), "Device:Polyfuse_Small", "500mA", "FUSE", {"1": "VBUS", "2": "+5V_IN"}, "power")
 
 # --- 3.3 V LDO
-add("U5", "Regulator_Linear:AP2112K-3.3", "AP2112K-3.3", "Package_TO_SOT_SMD:SOT-23-5",
-    {"1": "+5V_IN", "2": "GND", "3": "+5V_IN", "4": None, "5": "+3V3"}, "power")
-cap("+5V_IN", "GND", "1u", group="power")
+add("U5", "Regulator_Linear:AP7361C-33E", "AP7361C-33E-13", "Package_TO_SOT_SMD:SOT-223-3_TabPin2",
+    {"1": "+5V_IN", "2": "GND", "3": "+3V3"}, "power", "1 A LDO, SOT-223 for dissipation")
+cap("+5V_IN", "GND", "4.7u", "C0603", group="power", note="AP7361C CIN 4.7 uF")
 add("U8", "Power_Supervisor:MCP100-300D", "MCP100T-300I/TT", "Package_TO_SOT_SMD:SOT-23",
     {"1": "PWR_EN", "2": "+3V3", "3": "GND"}, "power", "+3V3 good + 350 ms -> enable +5V")
 add("U9", "Power_Management:AP22804AW5", "AP22804AW5", "Package_TO_SOT_SMD:SOT-23-5",
     {"1": "+5V", "2": "GND", "3": None, "4": "PWR_EN", "5": "+5V_IN"}, "power", "switched +5V for PVCC/AVCC/IO")
+cap("+5V_IN", "GND", "1u", group="power", note="U9 CIN (AP22804 datasheet)")
 cap("+3V3", "GND", "10u", "C0603", group="power")
 
 # --- CAN: TJA1051T x2, termination via solder jumpers, CAN0 pin-set select
@@ -311,8 +298,6 @@ add(nxt("D"), "Device:LED_Small", "red", "LED", {"1": "LED_FWE_K", "2": "FWE"}, 
 res("LED_FWE_K", "GND", "1k", group="led")
 
 # TXB0108 OE (V6): low until 10 ms after the +5V switch is enabled (TI SCES643L sec. 9)
-res("PWR_EN", "TXB_OE", "10k", group="debug", note="TXB OE delay")
-cap("TXB_OE", "GND", "1u", group="debug", note="TXB OE delay")
 
 # mounting holes (V10)
 for i in range(1, 5):

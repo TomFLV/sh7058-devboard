@@ -1,89 +1,119 @@
-/* AUD RAM-monitor mode, HW manual section 20.4 (AUDMD is pulled high on the board).
- * Input frame while AUDSYNC is low: 0000, DIR (1 W SS), A3-A0 ... A31-A28, [D3-D0 ... ] (low nibble first).
- * Then the host releases AUDATA; the AUD returns 0000 (not ready) until 0001 (ready, bit2 = bus error,
- * bit1 = command error). For reads, data (low nibble first) follows once AUDSYNC is negated.
- * The host supplies AUDCK (<= 10 MHz); we run about 0.5 MHz.
- * UNVERIFIED ON HARDWARE: which AUDCK edge latches/changes AUDATA, and how many Ready nibbles
- * appear after AUDSYNC is negated (Fig 20.5 shows three). Both are constants below. */
+/* AUD RAM-monitor mode (HW manual 20.4; AUDMD pulled high on the board) and H-UDI JTAG (section 19).
+ *
+ * Shared reset: GPIO37 drives ~TRST directly AND AUDRST through U12, with a 1k pull-down. It is held LOW
+ * (TAP + AUD in reset) except inside one AUD or JTAG operation; every command is a self-contained session that
+ * ends with GPIO37 low, AUD_DIR low, AUDATA inputs, AUDCK low, AUDSYNC high.
+ *
+ * AUDATA direction (U13/U14 SN74LVC2T45, DIR = GPIO42, high = RP -> SH):
+ *   to drive:   AUD_DIR high, wait, THEN GPIO33-36 outputs
+ *   to receive: GPIO33-36 inputs FIRST, wait, THEN AUD_DIR low
+ * so the RP and the translator never both drive GPIO33-36.
+ *
+ * AUD frame (20.4.2): AUDSYNC low; nibbles LSN first: 0000, DIR (1 W SS), A3-A0 ... A31-A28, [data]. Then the
+ * AUD returns 0000 (not ready) ... 0001 (ready; bit2 bus error, bit1 command error); read data follows after
+ * AUDSYNC is negated. AUDCK <= 10 MHz; we run ~250 kHz.
+ * UNVERIFIED ON HARDWARE: which AUDCK edge latches/changes AUDATA (we change on falling, sample before rising),
+ * the exact clock at which the AUD starts driving after the input frame (we turn around with AUDCK low and do not
+ * clock during turnaround), and how many Ready nibbles follow AUDSYNC negation (Fig 20.5: AUD_SKIP_AFTER_SYNC). */
 #include "aud.h"
 #include "board.h"
 #include "proto.h"
 #include "pico/stdlib.h"
 #include "hardware/gpio.h"
 
-#define AUD_HALF_US     1
-#define AUD_READY_MAX   20000      /* clocks to wait for Ready */
-#define AUD_SKIP_AFTER_SYNC 1      /* Ready nibbles still seen after AUDSYNC negation (Fig 20.5) */
+#define HALF_US             2          /* AUDCK and TCK half period: 250 kHz, far below Pphi (>= 6 MHz) */
+#define AUD_READY_MAX       20000      /* clocks to wait for Ready */
+#define AUD_SKIP_AFTER_SYNC 1
+#define TRST_LOW_CLOCKS     25         /* 19.6: TRST low >= 20 TCK cycles (Table 27.16 tTRSW >= 20 tcyc) */
 
-static bool aud_up;
-#define MASK_DATA (0xFull << PIN_AUDATA0)
+/* ------------------------------------------------------------------ shared */
+static void half(void) { busy_wait_us(HALF_US); }
 
-static int check_user_mode(void) {
-    mode_reading r = board_mode_stable();
-    if (!(r.mode == MODE_RUN || r.mode == MODE_UPRG || r.mode == MODE_UBOOT)) return E_MODE;
-    if (clk_hz() == 0) return E_CLOCK;     /* AUD needs the CPU running */
-    return 0;
+static void debug_idle(void) {
+    gpio_put(PIN_TRST, 0);                                  /* TAP + AUD back in reset */
+    gpio_set_dir_in_masked64(MASK_ADAT);                    /* AUDATA inputs FIRST ... */
+    busy_wait_us(1);
+    gpio_put(PIN_AUD_DIR, 0);                               /* ... then translator SH -> RP */
+    board_hiz(MASK_ADAT);
+    gpio_put(PIN_AUDCK, 0);
+    gpio_put(PIN_AUDSYNC, 1);
+    gpio_put(PIN_TCK, 0);
+    gpio_put(PIN_TMS, 1);
+    gpio_put(PIN_TDI, 1);
 }
 
-static void data_out(void) { gpio_set_dir_out_masked64(MASK_DATA); }
-static void data_in(void) {
-    for (uint p = PIN_AUDATA0; p < PIN_AUDATA0 + 4; p++) gpio_set_input_enabled(p, true);
+/* ------------------------------------------------------------------ AUD */
+#define MASK_DATA MASK_ADAT
+static void adat_drive(void) {                              /* RP -> SH */
+    gpio_put(PIN_AUD_DIR, 1);
+    busy_wait_us(1);
+    gpio_put_masked64(MASK_DATA, 0);
+    gpio_set_dir_out_masked64(MASK_DATA);
+}
+static void adat_receive(void) {                            /* SH -> RP */
     gpio_set_dir_in_masked64(MASK_DATA);
+    for (uint p = PIN_AUDATA0; p < PIN_AUDATA0 + 4; p++) gpio_set_input_enabled(p, true);
+    busy_wait_us(1);
+    gpio_put(PIN_AUD_DIR, 0);
 }
 static inline void put_nib(uint8_t n) { gpio_put_masked64(MASK_DATA, (uint64_t)(n & 0xF) << PIN_AUDATA0); }
 static inline uint8_t get_nib(void) { return (uint8_t)((gpio_get_all64() >> PIN_AUDATA0) & 0xF); }
 
-/* host changes data while AUDCK is low; AUD samples on the rising edge */
-static void clk_out_nib(uint8_t n) {
+static void clk_out_nib(uint8_t n) {        /* change while AUDCK low, AUD samples on the rising edge */
     put_nib(n);
-    busy_wait_us(AUD_HALF_US);
+    half();
     gpio_put(PIN_AUDCK, 1);
-    busy_wait_us(AUD_HALF_US);
+    half();
     gpio_put(PIN_AUDCK, 0);
 }
-/* AUD changes data after the falling edge; we sample just before the next rising edge */
-static uint8_t clk_in_nib(void) {
-    busy_wait_us(AUD_HALF_US);
+static uint8_t clk_in_nib(void) {           /* AUD changes after the falling edge; sample before rising */
+    half();
     uint8_t n = get_nib();
     gpio_put(PIN_AUDCK, 1);
-    busy_wait_us(AUD_HALF_US);
+    half();
     gpio_put(PIN_AUDCK, 0);
     return n;
 }
 
-static void aud_pins_release(void) {
-    board_release(MASK_AUD & ~(1ull << PIN_AUDRST));
-    /* AUDRST: keep driven low (AUD held in reset) when not in use; the 100k does the same */
-    gpio_put(PIN_AUDRST, 0);
-    gpio_set_dir(PIN_AUDRST, GPIO_OUT);
+static int aud_gate(bool write) {
+    int rc = board_gate(NEED_AUD);
+    if (rc) return rc;
+    if (write && ((board_latched_bits() >> 3) & 1) && !proto_armed()) return E_NOTARMED;  /* FWE high */
+    return 0;
 }
 
-int aud_reset(void) {
-    int rc = check_user_mode();
+/* AUD session start: AUD in reset gets clocks, then GPIO37 high (also releases the TAP: TMS held high keeps
+ * it in Test-Logic-Reset). AUDATA stays SH -> RP until a frame needs it. */
+static void aud_begin(void) {
+    gpio_put(PIN_TMS, 1);
+    gpio_put(PIN_AUDSYNC, 1);
+    for (int i = 0; i < 16; i++) clk_in_nib();
+    gpio_put(PIN_TRST, 1);
+    for (int i = 0; i < 64; i++) clk_in_nib();
+}
+
+int aud_reset(void) {                        /* test that the session start works; leaves everything idle */
+    int rc = aud_gate(false);
     if (rc) return rc;
-    gpio_put_masked64(MASK_AUD, 1ull << PIN_AUDSYNC);       /* CK low, SYNC high (negated), RST low */
-    gpio_set_dir_out_masked64(MASK_AUD);
-    for (int i = 0; i < 16; i++) clk_out_nib(0);
-    gpio_put(PIN_AUDRST, 1);                                  /* AUDMD already settled high */
-    for (int i = 0; i < 64; i++) clk_out_nib(0);
-    aud_up = true;
+    aud_begin();
+    debug_idle();
     return 0;
 }
 
 static int frame(bool write, int size, uint32_t addr, uint32_t wval, uint32_t *rval) {
-    int rc = check_user_mode();
-    if (rc) return rc;
-    if (!aud_up && (rc = aud_reset())) return rc;
     if ((size == 2 && (addr & 1)) || (size == 4 && (addr & 3))) return E_ARGS;
+    int rc = aud_gate(write);
+    if (rc) return rc;
+    aud_begin();
     uint8_t ss = size == 1 ? 0 : size == 2 ? 1 : 2;
-    data_out();
+    adat_drive();
     gpio_put(PIN_AUDSYNC, 0);
     clk_out_nib(0x0);                                        /* spare 0000 */
     clk_out_nib(0x8 | (write ? 4 : 0) | ss);                 /* DIR */
     for (int i = 0; i < 8; i++) clk_out_nib((addr >> (4 * i)) & 0xF);
     if (write)
         for (int i = 0; i < 2 * size; i++) clk_out_nib((wval >> (4 * i)) & 0xF);
-    data_in();                                               /* input/output switchover */
+    adat_receive();                                          /* input/output switchover, AUDCK low */
     uint8_t n = 0;
     int k;
     for (k = 0; k < AUD_READY_MAX; k++) {
@@ -91,8 +121,8 @@ static int frame(bool write, int size, uint32_t addr, uint32_t wval, uint32_t *r
         if (n & 1) break;
         if ((k & 1023) == 1023) board_yield();
     }
-    if (k == AUD_READY_MAX) { gpio_put(PIN_AUDSYNC, 1); aud_pins_release(); aud_up = false; return E_AUD; }
-    if (n & 2) rc = E_ARGS;
+    if (k == AUD_READY_MAX) rc = E_AUD;
+    else if (n & 2) rc = E_ARGS;
     else if (n & 4) rc = E_BUSERR;
     gpio_put(PIN_AUDSYNC, 1);                                /* negate: data output starts */
     if (!rc && !write) {
@@ -102,63 +132,72 @@ static int frame(bool write, int size, uint32_t addr, uint32_t wval, uint32_t *r
         *rval = v;
     }
     for (int i = 0; i < 4; i++) clk_in_nib();
-    data_out();
-    put_nib(0);
+    debug_idle();                                            /* always: AUDRST/TRST low, AUD_DIR low */
     return rc;
 }
 
 int aud_read(int size, uint32_t addr, uint32_t *val) { return frame(false, size, addr, 0, val); }
 int aud_write(int size, uint32_t addr, uint32_t val) { uint32_t d; return frame(true, size, addr, val, &d); }
 
-/* ---------------- H-UDI (JTAG), section 19: IDCODE (expected H'001D200F) + raw shift ---------------- */
-static void tck(void) { busy_wait_us(1); gpio_put(PIN_TCK, 1); busy_wait_us(1); gpio_put(PIN_TCK, 0); }
+/* ------------------------------------------------------------------ H-UDI JTAG: IDCODE (H'001D200F) + raw shift */
+static void tck(void) { half(); gpio_put(PIN_TCK, 1); half(); gpio_put(PIN_TCK, 0); }   /* 50 % duty */
 static void tms(int v) { gpio_put(PIN_TMS, v); tck(); }
 
 static void jtag_begin(void) {
-    gpio_put_masked64((1ull << PIN_TCK) | (1ull << PIN_TMS) | (1ull << PIN_TDI) | (1ull << PIN_TRST),
-                      (1ull << PIN_TMS));
-    gpio_set_dir_out_masked64((1ull << PIN_TCK) | (1ull << PIN_TMS) | (1ull << PIN_TDI) | (1ull << PIN_TRST));
     gpio_set_input_enabled(PIN_TDO, true);
-    busy_wait_us(10);
-    gpio_put(PIN_TRST, 1);                                   /* release TAP reset */
-    for (int i = 0; i < 6; i++) tms(1);                      /* Test-Logic-Reset */
-    tms(0);                                                  /* Run-Test/Idle */
+    gpio_put(PIN_TMS, 1);
+    gpio_put(PIN_TDI, 1);
+    for (int i = 0; i < TRST_LOW_CLOCKS; i++) tck();          /* TRST is low: >= 20 TCK cycles */
+    gpio_put(PIN_TRST, 1);                                    /* release TAP (and AUD) */
+    half();
+    for (int i = 0; i < 6; i++) tms(1);                       /* Test-Logic-Reset: SDIR = IDCODE (19.5) */
+    tms(0);                                                   /* Run-Test/Idle */
 }
 
 static void jtag_end(void) {
-    gpio_put(PIN_TRST, 0);                                   /* manual 19.6: TRST low at reset */
-    busy_wait_us(10);
-    board_release((1ull << PIN_TCK) | (1ull << PIN_TMS) | (1ull << PIN_TDI) | (1ull << PIN_TRST));
-    gpio_set_input_enabled(PIN_TDO, true);                   /* board 10k keeps TRST low */
+    for (int i = 0; i < 6; i++) tms(1);                       /* back to Test-Logic-Reset */
+    debug_idle();                                             /* TRST low */
+    for (int i = 0; i < TRST_LOW_CLOCKS; i++) tck();
+    gpio_put(PIN_TMS, 1);
+    board_hiz(1ull << PIN_TDO);
 }
 
-/* from Run-Test/Idle: shift nbits LSB first, end in Run-Test/Idle */
+/* From Run-Test/Idle: shift nbits LSB first, end in Run-Test/Idle. TDO is updated on the falling edge for the
+ * IEEE instructions (19.6) and sampled here before the rising edge. Shift-IR passes 32 bits: SDSR[0..15] then
+ * SDIR[0..15]; the last four bits shifted in become TS0..TS3. */
 static void shift(bool ir, int nbits, const uint8_t *in, uint8_t *outb) {
     tms(1);                                                  /* Select-DR */
     if (ir) tms(1);                                          /* Select-IR */
     tms(0);                                                  /* Capture */
     tms(0);                                                  /* Shift */
     for (int i = 0; i < nbits; i++) {
-        gpio_put(PIN_TDI, in ? (in[i / 8] >> (i % 8)) & 1 : 0);
+        gpio_put(PIN_TDI, in ? (in[i / 8] >> (i % 8)) & 1 : 1);
         gpio_put(PIN_TMS, i == nbits - 1);                   /* last bit -> Exit1 */
-        busy_wait_us(1);
+        half();
         if (outb && gpio_get(PIN_TDO)) outb[i / 8] |= 1u << (i % 8);
-        tck();
+        gpio_put(PIN_TCK, 1);
+        half();
+        gpio_put(PIN_TCK, 0);
     }
     tms(1);                                                  /* Update */
     tms(0);                                                  /* Run-Test/Idle */
 }
 
 int jtag_idcode(uint32_t *id) {
+    int rc = board_gate(NEED_JTAG);
+    if (rc) return rc;
     uint8_t ob[4] = {0};
-    jtag_begin();                    /* after Test-Logic-Reset SDIR = IDCODE (Table 19.4 initial value) */
+    jtag_begin();
     shift(false, 32, NULL, ob);
     jtag_end();
     *id = ob[0] | ob[1] << 8 | ob[2] << 16 | (uint32_t)ob[3] << 24;
     return 0;
 }
 
+/* The instruction allowlist (IDCODE/BYPASS/SAMPLE without arm) is enforced in proto.c before this is called. */
 int jtag_shift(bool ir, int nbits, const uint8_t *in, uint8_t *outb) {
+    int rc = board_gate(NEED_JTAG);
+    if (rc) return rc;
     jtag_begin();
     shift(ir, nbits, in, outb);
     jtag_end();

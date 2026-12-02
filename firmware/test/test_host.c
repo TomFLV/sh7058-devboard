@@ -42,24 +42,13 @@ static const proto_ops OPS = {m_status, m_clk, m_reset, m_read, m_erase, m_prog,
                               m_aud_read, m_aud_write, m_idcode, m_shift, m_baud, m_now};
 static void cmd(const char *s) { nout = 0; proto_line(s, out); }
 
-int main(void) {
-    /* ---- MODE_SENSE: ideal codes, separation, decode with resistor tolerance + ADC noise ---- */
-    /* physical model: 1 % sense resistors, 5 % strap resistors, +-10 counts ADC noise */
-    const double R[4] = {806e3, 402e3, 200e3, 100e3}, HI[4] = {0, 10e3, 10e3, 0}, LO[4] = {10e3, 0, 0, 10e3};
-    int minsep = 99999;
-    for (int a = 0; a < 16; a++)
-        for (int b = a + 1; b < 16; b++) {
-            int d = abs((int)modesense_expected(a) - (int)modesense_expected(b));
-            if (d < minsep) minsep = d;
-        }
-    printf("mode_sense: min code separation %d counts (tolerance %d)\n", minsep, MODESENSE_TOL);
-    CHECK(minsep > 2 * MODESENSE_TOL);
-    CHECK(modesense_expected(0) == 0 && modesense_expected(15) > 4000);
-    srand(1);
-    int worst = 0;
 #define U(x) (1 + (x) * (2.0 * rand() / RAND_MAX - 1))
-    for (int trial = 0; trial < 50000; trial++) {
-        int bits = trial % 16;
+/* Simulate the MODE_SENSE node; returns worst |err| among accepted reads, counts wrong and unknown decodes. */
+static int sim(double leak_max, int trials, int *wrong, int *unknown) {
+    const double R[4] = {806e3, 402e3, 200e3, 100e3}, HI[4] = {0, 10e3, 10e3, 0}, LO[4] = {10e3, 0, 0, 10e3};
+    int worst = 0;
+    for (int t = 0; t < trials; t++) {
+        int bits = t % 16;
         double num = 0, den = 0;
         for (int i = 0; i < 4; i++) {
             int hi = bits >> i & 1;
@@ -67,15 +56,47 @@ int main(void) {
             den += g;
             if (hi) num += g;
         }
-        int code = (int)lround(4095.0 * num / den) + (rand() % 21) - 10;
+        double v = 3.3 * num / den;
+        v += leak_max * (2.0 * rand() / RAND_MAX - 1) / den;          /* leakage into the Thevenin resistance */
+        v += 3.3 * 0.002 * (2.0 * rand() / RAND_MAX - 1);              /* sample-cap charge sharing, +-0.2 % FS */
+        int code = (int)lround(4095.0 * v / 3.3) + (rand() % 21) - 10;
         if (code < 0) code = 0;
         if (code > 4095) code = 4095;
         mode_reading r = modesense_decode((uint16_t)code);
+        if (r.bits < 0) { (*unknown)++; continue; }
+        if (r.bits != bits) (*wrong)++;
         if (r.err > worst) worst = r.err;
-        CHECK(r.bits == bits);
-        if (r.bits != bits) break;
     }
-    printf("mode_sense: worst-case decode error %d counts over 50000 trials\n", worst);
+    return worst;
+}
+
+int main(void) {
+    /* ---- MODE_SENSE: ideal codes, separation, decode with resistor tolerance + ADC noise ---- */
+    /* physical model: 1 % sense resistors, 5 % strap resistors, pin leakage, ADC sample-cap charge sharing,
+     * +-10 counts ADC noise (see the error budget in src/modesense.c) */
+    int minsep = 99999;
+    for (int a = 0; a < 16; a++)
+        for (int b = a + 1; b < 16; b++) {
+            int d = abs((int)modesense_expected(a) - (int)modesense_expected(b));
+            if (d < minsep) minsep = d;
+        }
+    printf("mode_sense: min code separation %d counts (tolerance %d)\n", minsep, MODESENSE_TOL);
+    CHECK(minsep == 218);
+    CHECK(modesense_expected(0) == 0 && modesense_expected(15) > 4000);
+    srand(1);
+    int worst = 0;
+    {   int wrong = 0, unknown = 0;
+        wrong = 0; worst = sim(0.1e-6, 50000, &wrong, &unknown);
+        printf("mode_sense typical (leak <= 0.1 uA): worst %d counts, %d unknown, %d wrong / 50000\n", worst, unknown, wrong);
+        CHECK(wrong == 0 && unknown == 0);
+        int w2 = 0, u2 = 0, worst2 = sim(1.0e-6, 50000, &w2, &u2);
+        printf("mode_sense worst case (leak 1 uA): worst %d counts, %d unknown, %d wrong / 50000\n", worst2, u2, w2);
+        CHECK(w2 == 0);                               /* UNKNOWN is allowed at the limits, a wrong mode is not */
+        int w3 = 0, u3 = 0;
+        sim(1.3e-6, 50000, &w3, &u3);                 /* 30 % over the leakage spec: still never wrong */
+        printf("mode_sense margin (leak 1.3 uA): %d unknown, %d wrong / 50000\n", u3, w3);
+        CHECK(w3 == 0);
+    }
     CHECK(modesense_decode(modesense_expected(0x6)).mode == MODE_RUN);
     CHECK(modesense_decode(modesense_expected(0x3)).mode == MODE_PROM && modesense_decode(modesense_expected(0x3)).fwe == 0);
     CHECK(modesense_decode(modesense_expected(0xB)).mode == MODE_PROM && modesense_decode(modesense_expected(0xB)).fwe == 1);
@@ -138,6 +159,23 @@ int main(void) {
     cmd("jtag shift ir 4 0e"); CHECK(!strcmp(last(), "OK f1"));
     cmd("jtag shift dr 9 0102"); CHECK(!strcmp(last(), "OK fefd"));
     cmd("jtag shift dr 9 01"); CHECK(!strncmp(last(), "ERR 1", 5));
+    /* IR allowlist: instruction = last 4 bits shifted in (TS0..TS3) */
+    { uint8_t ir[4] = {0xff, 0xff, 0xff, 0xef}; CHECK(jtag_ir_code(32, ir) == JTAG_IR_IDCODE);
+      ir[3] = 0x0f; CHECK(jtag_ir_code(32, ir) == 0x0); ir[3] = 0x3f; CHECK(jtag_ir_code(32, ir) == 0x3); }
+    CHECK(jtag_ir_safe(0xE) && jtag_ir_safe(0xF) && jtag_ir_safe(0x4));
+    CHECK(!jtag_ir_safe(0x0) && !jtag_ir_safe(0x2) && !jtag_ir_safe(0x3) && !jtag_ir_safe(0xA));
+    cmd("jtag shift ir 32 ffffffef"); CHECK(!strcmp(last(), "OK 00000010"));     /* IDCODE: allowed */
+    cmd("jtag shift ir 32 ffffff0f"); CHECK(!strncmp(last(), "ERR 3", 5));         /* EXTEST: needs arm */
+    cmd("jtag shift ir 4 02"); CHECK(!strncmp(last(), "ERR 3", 5));                /* CLAMP */
+    cmd("jtag shift ir 4 03"); CHECK(!strncmp(last(), "ERR 3", 5));                /* HIGHZ */
+    cmd("jtag shift ir 3 07"); CHECK(!strncmp(last(), "ERR 1", 5));                /* < 4 bits: ambiguous */
+    cmd("arm " ARM_TOKEN);
+    cmd("jtag shift ir 4 03"); CHECK(!strncmp(last(), "OK", 2));                   /* armed: allowed */
+    cmd("jtag shift dr 32 00000000"); CHECK(!strncmp(last(), "OK", 2));            /* DR shifts never gated */
+    now += ARM_WINDOW_MS + 1;
+    /* new error texts exist */
+    CHECK(strstr(proto_err_text(E_BUSY), "busy") && strstr(proto_err_text(E_LATCH), "reset") &&
+          strstr(proto_err_text(E_FLOAT), "floating"));
     cmd("baud 115200"); CHECK(!strcmp(last(), "OK"));
     cmd("baud 12"); CHECK(!strncmp(last(), "ERR 1", 5));
     char longl[PROTO_MAXLINE + 10];

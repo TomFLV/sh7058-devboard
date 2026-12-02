@@ -1,4 +1,4 @@
-/* CDC1 <-> UART0 (GPIO44 TX -> RxD1/PC1, GPIO45 RX <- TxD1/PC0, both through TXB0108).
+/* CDC1 <-> UART0 (GPIO44 TX -> U12 SN74LVC8T245 -> 1k -> PC1/RxD1, GPIO45 RX <- 10k/20k divider <- PC0/TxD1).
  * Dumb byte pass-through only: the firmware never generates, inspects or filters bytes here, so it
  * can never issue a Renesas boot-mode command by itself. */
 #include "board.h"

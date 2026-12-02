@@ -23,7 +23,7 @@ D = json.load(open(PROJ / "gen" / "design.json"))
 G = 1.27
 STUB = 2.54
 POWER_SYMS = {"GND": "power:GND", "+5V": "power:+5V", "+3V3": "power:+3V3"}
-FLAG_NETS = ["GND", "+5V_IN", "AVCC", "PLLVCC", "DVDD", "VREG_AVDD"]
+FLAG_NETS = ["GND", "+5V_IN", "AVCC", "PLLVCC"]
 PAPER = ("A1", 841.0, 594.0)
 GROUP_ORDER = ["mcu", "decouple", "power", "usb", "reset", "mode", "clock", "debug", "can",
                "analog", "led", "mech"]
@@ -77,10 +77,11 @@ def main():
     s = k.get_schematic()
 
     # ---- jobs: (ref, lib, unit, value, fp, pins{num: net}, group)
+    MULTI_UNIT = {"U1": 8, "U10": 2}      # SH7058 (8 units), RP2350 Stamp XL (2 units)
     jobs = []
     for ref, p in D["parts"].items():
-        if ref == "U1":
-            for unit in range(1, 9):
+        if ref in MULTI_UNIT:
+            for unit in range(1, MULTI_UNIT[ref] + 1):
                 jobs.append((ref, p, unit))
         else:
             jobs.append((ref, p, 0))
@@ -138,11 +139,10 @@ def main():
     flagged = set()
     for ref, p, unit, sx, sy in placed:
         inst = s.place_symbol_from_library(p["lib"], vec(sx, sy), unit=unit or None, reference=ref)
-        if unit in (0, 1):
-            inst.value = p["value"]
-            if p["fp"]:
-                inst.footprint_field.text.value = p["fp"]
-            m._update_symbol(inst)
+        inst.value = p["value"]                  # every unit: KiCad checks that units agree
+        if p["fp"]:
+            inst.footprint_field.text.value = p["fp"]
+        m._update_symbol(inst)
         items = []
         for num, _, (dx, dy), (ox, oy) in geo[(p["lib"], unit)]:
             px, py = sx + dx, sy + dy

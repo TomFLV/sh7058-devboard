@@ -41,3 +41,20 @@ Method:
 | V13 | Info | Unverified from datasheets (page not reachable): AP22804AW5 SOT-25 pinout and MCP100 output type. Taken from the KiCad library symbols. | Check before ordering. |
 
 Not a problem: 11 fanout vias that only touch F.Cu (stubs), silk overlaps, lib_footprint_mismatch on the solder jumpers.
+
+## Rev D status (2026-12-02)
+| # | Status | What was done |
+|---|---|---|
+| V1 | Fixed | Regulator copper (L1, CIN, COUT, CFILT/RFILT, F.Cu pours, vias, FB track, inner-layer cutout under LX) copied from Raspberry Pi's RP2350A Minimal R4 layout (MIT; `gen/rp_vreg_ref.json`), rotated 180° about U10 pin 63. Locked. |
+| V2 | Fixed | `QFN-80-1EP_10x10mm_P0.4mm_EP3.4x3.4mm_ThermalVias`. |
+| V3 | Fixed | Net-class wildcards; new HiCur class (0.5 mm) for VBUS/+5V_IN; Power 0.3 mm incl. DVDD/VREG_AVDD. |
+| V4 | Fixed | MODE_SENSE on GPIO46/ADC6: FWE 100k, MD2 200k, MD1 402k, MD0 806k (1 %) + 10 nF. Decoder in `firmware/src/modesense.c` models the 10k straps; 50k-trial Monte Carlo passes. |
+| V5 | Fixed | GPIO47 = RP_CLK -> 33 R -> JP2 (bridged) -> EXTAL. 10 MHz run / 6 MHz PROM. JP1 (crystal) open by default. Silk note: a blank RP2350 gives no CPU clock (close XTAL, cut RPCLK). |
+| V6 | Fixed | TXB0108 OE = PWR_EN via 10k / 1 µF. |
+| V7 | Fixed by V5 | |
+| V8 | Improved | Y2 rotated 180° and load caps / XOUT resistor swapped sides so XIN/XOUT no longer cross. |
+| V9 | Partly | 27 R pair now sits at the RP2350 pins (reference layout); connector side left to the router. |
+| V10 | Fixed | 4 × M3 (NE hole moved to y = -11 because of the mode DIP and FWE shunt). |
+| V11 | Open | MPNs still to add before ordering. |
+| V12 | Fixed | L1 uses Raspberry Pi's footprint, so pad 1 (dot) = DVDD as in their layout. |
+| V13 | Verified | AP22804 SOT-25: 1 OUT, 2 GND, 3 FLG, 4 EN (active high, "A"), 5 IN. MCP100 SOT-23-3: 1 RST (push-pull, active low), 2 VDD, 3 VSS. Both match the schematic. |

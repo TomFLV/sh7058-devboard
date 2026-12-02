@@ -6,6 +6,7 @@ gen/*.json
 gen/netdump.txt
 gen/board_*.kicad_pcb
 gen/*_rev[ABC].py
+gen/*_revD_bare.py
 gen/__pycache__/
 route/fr.log
 *.kicad_prl

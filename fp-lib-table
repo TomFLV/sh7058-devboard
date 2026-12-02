@@ -2,4 +2,5 @@
 	(version 7)
 	(lib (name "SH7058") (type "KiCad") (uri "${KIPRJMOD}/lib/SH7058.pretty") (options "") (descr "SH7058 BP-272 footprint"))
 	(lib (name "rp_ref") (type "KiCad") (uri "${KIPRJMOD}/lib/rp_ref.pretty") (options "") (descr "Footprints copied from Raspberry Pi RP2350A Minimal R4 (regulator layout reference)"))
+	(lib (name "stamp") (type "KiCad") (uri "${KIPRJMOD}/lib/stamp.pretty") (options "") (descr "Solder Party RP2xxx Stamp footprints (CC0)"))
 )

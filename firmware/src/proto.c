@@ -21,6 +21,9 @@ const char *proto_err_text(int e) {
     case E_AUD: return "AUD no response";
     case E_RANGE: return "address/length out of range";
     case E_BUSERR: return "AUD bus error";
+    case E_BUSY: return "busy: SH7058 reset not yet released/settled (MAX811 up to 560 ms), retry";
+    case E_LATCH: return "refused: mode not latched by a firmware reset (none since boot, or switches changed): send reset";
+    case E_FLOAT: return "refused: data bus not driven (floating) - SH7058 not answering in programmer mode";
     default: return "unknown command";
     }
 }
@@ -28,6 +31,17 @@ const char *proto_err_text(int e) {
 void proto_init(const proto_ops *ops) { O = ops; armed = false; }
 void proto_disarm(void) { armed = false; }
 bool proto_armed(void) { return armed && (O->now_ms() - armed_at) < ARM_WINDOW_MS; }
+
+int jtag_ir_code(int nbits, const uint8_t *in) {
+    int c = 0;
+    for (int i = 0; i < 4; i++) {                 /* TS0 = bit nbits-4 ... TS3 = bit nbits-1 (LSB first) */
+        int b = nbits - 4 + i;
+        c |= ((in[b / 8] >> (b % 8)) & 1) << i;
+    }
+    return c;
+}
+
+bool jtag_ir_safe(int code) { return code == JTAG_IR_IDCODE || code == JTAG_IR_BYPASS || code == JTAG_IR_SAMPLE; }
 
 bool parse_hex_u32(const char *s, uint32_t *v) {
     if (!s || !*s) return false;
@@ -123,7 +137,7 @@ void proto_line(const char *line, out_fn out) {
         }
     } else if (!strcmp(c, "arm") && argc == 2) {
         if (strcmp(argv[1], ARM_TOKEN)) rc = E_ARGS;
-        else { armed = true; armed_at = O->now_ms(); rc = 0; strcpy(msg, "armed for 30 s, one operation"); }
+        else { armed = true; armed_at = O->now_ms(); rc = 0; strcpy(msg, "armed 30 s: erase/reset/clk use it up; prog/aud write/jtag pages may reuse it in the window"); }
     } else if (!strcmp(c, "erase") && argc == 2) {
         int mat = mat_of(argv[1]);
         if (mat < 0) rc = E_ARGS;
@@ -159,9 +173,11 @@ void proto_line(const char *line, out_fn out) {
             uint8_t in[32] = {0}, ob[32] = {0};
             int nb = atoi(argv[3]);
             int nbytes = parse_hex_bytes(argv[4], in, 32);
-            if (nb < 1 || nb > 256 || nbytes != (nb + 7) / 8) rc = E_ARGS;
+            bool ir = argv[2][0] == 'i';
+            if (nb < 1 || nb > 256 || nbytes != (nb + 7) / 8 || (ir && nb < 4)) rc = E_ARGS;
+            else if (ir && !jtag_ir_safe(jtag_ir_code(nb, in)) && !proto_armed()) rc = E_NOTARMED;
             else {
-                rc = O->jtag_shift(argv[2][0] == 'i', nb, in, ob);
+                rc = O->jtag_shift(ir, nb, in, ob);
                 for (int i = 0; i < nbytes; i++) sprintf(msg + 2 * i, "%02x", ob[i]);
             }
         } else rc = E_ARGS;

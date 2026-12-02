@@ -4,6 +4,8 @@
 #include <string.h>
 #include "pico/stdlib.h"
 #include "hardware/clocks.h"
+#include "hardware/structs/powman.h"
+#include "hardware/gpio.h"
 #include "tusb.h"
 #include "board.h"
 #include "proto.h"
@@ -28,24 +30,39 @@ static void out_line(const char *s) {
     while (tud_cdc_n_write(CMD_ITF, "\r\n", 2) < 2) { tud_cdc_n_write_flush(CMD_ITF); board_yield(); }
 }
 
+static void bits_str(int b, char out[5]) {
+    for (int i = 0; i < 4; i++) out[i] = b < 0 ? '?' : ((b >> (3 - i)) & 1 ? '1' : '0');
+    out[4] = 0;
+}
+
 static int op_status(out_fn out) {
     uint16_t adc = board_mode_adc();
     mode_reading r = modesense_decode(adc);
-    char b[200], bits[5] = "????";
-    if (r.bits >= 0)
-        for (int i = 0; i < 4; i++) bits[i] = (r.bits >> (3 - i)) & 1 ? '1' : '0';
-    snprintf(b, sizeof b, "OK mode=%s bits=%s fwe=%d adc=%u err=%d clk=%lu clksel=%s armed=%d uptime_ms=%lu",
-             mode_name(r.mode), bits, r.fwe, adc, r.err, (unsigned long)clk_hz(), clk_selection(),
-             proto_armed(), (unsigned long)to_ms_since_boot(get_absolute_time()));
+    char b[260], bits[5], lb[5];
+    bits_str(r.bits, bits);
+    bits_str(board_latched_bits(), lb);
+    int32_t rdy = board_ready_in_ms();
+    snprintf(b, sizeof b,
+             "OK mode=%s bits=%s fwe=%d adc=%u err=%d latched=%s ready_in_ms=%ld clk=%lu clksel=%s armed=%d "
+             "reset_risky=%d uptime_ms=%lu",
+             mode_name(r.mode), bits, r.fwe, adc, r.err, lb, (long)(rdy < 0 ? -1 : rdy), (unsigned long)clk_hz(),
+             clk_selection(), proto_armed(), board_reset_is_risky(),
+             (unsigned long)to_ms_since_boot(get_absolute_time()));
     out(b);
     return 0;
 }
+
+/* clk: record the selection, then reset-cycle (assert -> change -> wait -> release). Refused -> selection reverts. */
 static int op_clk(const char *s) {
+    char old[8];
+    strncpy(old, clk_selection(), sizeof old);
+    old[7] = 0;
     if (clk_select(s)) return E_ARGS;
-    board_reset_pulse(20);                         /* never leave the CPU running on a changed clock */
-    return 0;
+    int rc = board_reset_cycle(20, false);
+    if (rc) clk_select(old);
+    return rc;
 }
-static int op_reset(uint32_t ms) { board_reset_pulse(ms); return 0; }
+static int op_reset(uint32_t ms) { return board_reset_cycle(ms, false); }
 static uint32_t op_now(void) { return to_ms_since_boot(get_absolute_time()); }
 
 static const proto_ops OPS = {
@@ -56,11 +73,20 @@ static const proto_ops OPS = {
 };
 
 int main(void) {
+    /* Was this a genuine power-on? Then +5V/MAX811 are still coming up and the SH7058 is in power-on reset, so
+     * a boot reset is harmless whatever the switches say. After an RP2350-only reset (RUN pin, BOOTSEL reflash,
+     * watchdog) the SH7058 may be running - possibly writing its own flash with FWE high - so only reset it when
+     * that is not risky; otherwise leave the mode unlatched until the host sends an (armed) reset. */
+    bool por = (powman_hw->chip_reset & (POWMAN_CHIP_RESET_HAD_POR_BITS | POWMAN_CHIP_RESET_HAD_BOR_BITS)) != 0;
+    board_init();                                 /* RST_DRV high first: hold the SH7058 in reset */
     set_sys_clock_khz(120000, true);              /* 10 MHz = /12, 6 MHz = /20, both exact */
-    board_init();                                 /* all CPU-facing pins high-Z first */
     clk_init();
-    clk_auto_apply();                             /* EXTAL running before RES is released */
-    board_reset_pulse(20);                        /* clean power-on-style reset on the new clock */
+    if (por || !board_reset_is_risky()) {
+        board_reset_cycle(20, true);              /* clock chosen + running while RES is asserted */
+    } else {
+        clk_set_hz(clk_wanted_hz(board_mode_stable()));   /* restore the clock ASAP, no reset */
+        gpio_put(PIN_RST, 0);
+    }
     bridge_init(9600);
     proto_init(&OPS);
     tusb_init();
@@ -82,12 +108,12 @@ int main(void) {
             else overflow = true;
         }
         uint32_t now = to_ms_since_boot(get_absolute_time());
-        if (now - last_auto > 500) {              /* switches are only changed with power off, */
-            last_auto = now;                      /* but re-check in case auto was re-selected */
+        if (now - last_auto > 500) {              /* auto clock: follow the switches, but only via a */
+            last_auto = now;                      /* reset cycle and never when a reset is risky */
             if (!strcmp(clk_selection(), "auto")) {
-                uint32_t before = clk_hz();
-                clk_auto_apply();
-                if (clk_hz() != before) board_reset_pulse(20);
+                mode_reading r = board_mode_stable();
+                if (r.bits >= 0 && clk_wanted_hz(r) != clk_hz() && !board_reset_is_risky())
+                    board_reset_cycle(20, false);
             }
         }
     }

@@ -6,7 +6,19 @@
  *   MD2: high = R5 10k pull-up                low  = SW1 to GND (0 R)
  *   MD1: high = R6 10k pull-up                low  = SW1 to GND (0 R)
  *   MD0: high = SW1 to +3V3 (0 R)             low  = R7 10k pull-down
- * ADC_AVDD is the same +3V3 rail, so the result is ratiometric. Index 0 = MD0 ... 3 = FWE. */
+ * ADC_AVDD is the same board +3V3 (Stamp XL LDO disabled), so the result is ratiometric. Index 0 = MD0 ... 3 = FWE.
+ *
+ * Error budget (worst case, all against the 53 kOhm Thevenin resistance of the node):
+ *   - RP2350 pin input leakage IIN <= 1 uA (datasheet Table "Pin Input Leakage"):    +-53 mV = +-66 counts
+ *   - ADC input impedance RIN_ADC >= 100 kOhm at 500 kS/s (Table 1685). That is a switched sample capacitor
+ *     (~1/(100k * 500k) = 20 pF), not a DC load: each conversion shares charge with the 10 nF filter, which moves
+ *     the node by <= 20p/10n = 0.2 % of (previous sample - node). The previous sample is the same node (only ADC6
+ *     is ever converted) except the very first one, which is discarded (4 dummy reads). Budget +-0.2 % FS = +-8
+ *     counts anyway. Sampling runs at 50 kS/s, so the filter recovers (tau 0.53 ms) between bursts.
+ *   - 1 % sense resistors, 5 % strap resistors: about +-25 counts; ADC noise (ENOB 9) averaged: +-10 counts.
+ *   Total <= ~110 counts < 138 (see MODESENSE_TOL): may read UNKNOWN at the extremes, never a wrong mode.
+ *   Margin: simulation stays wrong-free up to ~1.3 uA leakage; at 3 uA (3x spec) wrong decodes DO occur.
+ *   test/test_host.c simulates exactly this. */
 static const double RS[4] = {806e3, 402e3, 200e3, 100e3};
 static const double RSRC_HI[4] = {0, 10e3, 10e3, 0};
 static const double RSRC_LO[4] = {10e3, 0, 0, 10e3};

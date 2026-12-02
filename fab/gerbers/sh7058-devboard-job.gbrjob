@@ -5,16 +5,16 @@
       "Application": "Pcbnew",
       "Version": "10.99.0-unknown"
     },
-    "CreationDate": "2026-12-02T16:33:14-05:00"
+    "CreationDate": "2026-12-02T17:57:54-05:00"
   },
   "GeneralSpecs": {
     "ProjectId": {
       "Name": "sh7058-devboard",
       "GUID": "73683730-3538-42d6-9465-76626f617264",
-      "Revision": "C"
+      "Revision": "D"
     },
     "Size": {
-      "X": 84.1,
+      "X": 105.6,
       "Y": 52.1
     },
     "LayerNumber": 4,
@@ -27,16 +27,16 @@
       "PadToPad": 0.127,
       "PadToTrack": 0.127,
       "TrackToTrack": 0.127,
-      "MinLineWidth": 0.1,
+      "MinLineWidth": 0.127,
       "TrackToRegion": 0.2,
       "RegionToRegion": 0.2
     },
     {
       "Layers": "Inner",
-      "PadToPad": 0.0,
-      "PadToTrack": 0.0,
+      "PadToPad": 0.127,
+      "PadToTrack": 0.127,
       "TrackToTrack": 0.127,
-      "MinLineWidth": 0.25,
+      "MinLineWidth": 0.3,
       "TrackToRegion": 0.2,
       "RegionToRegion": 0.2
     }
@@ -60,16 +60,6 @@
     {
       "Path": "sh7058-devboard-B_Cu.gbl",
       "FileFunction": "Copper,L4,Bot",
-      "FilePolarity": "Positive"
-    },
-    {
-      "Path": "sh7058-devboard-F_Adhesive.gta",
-      "FileFunction": "Glue,Top",
-      "FilePolarity": "Positive"
-    },
-    {
-      "Path": "sh7058-devboard-B_Adhesive.gba",
-      "FileFunction": "Glue,Bot",
       "FilePolarity": "Positive"
     },
     {
@@ -103,28 +93,8 @@
       "FilePolarity": "Negative"
     },
     {
-      "Path": "sh7058-devboard-User_Drawings.gbr",
-      "FileFunction": "Other,User",
-      "FilePolarity": "Positive"
-    },
-    {
-      "Path": "sh7058-devboard-User_Comments.gbr",
-      "FileFunction": "Other,User",
-      "FilePolarity": "Positive"
-    },
-    {
       "Path": "sh7058-devboard-Edge_Cuts.gm1",
       "FileFunction": "Profile",
-      "FilePolarity": "Positive"
-    },
-    {
-      "Path": "sh7058-devboard-F_Fab.gbr",
-      "FileFunction": "AssemblyDrawing,Top",
-      "FilePolarity": "Positive"
-    },
-    {
-      "Path": "sh7058-devboard-B_Fab.gbr",
-      "FileFunction": "AssemblyDrawing,Bot",
       "FilePolarity": "Positive"
     }
   ],

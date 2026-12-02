@@ -31,7 +31,15 @@ typedef struct {
 } proto_ops;
 
 enum { E_ARGS = -1, E_MODE = -2, E_NOTARMED = -3, E_CLOCK = -4, E_TIMEOUT = -5, E_FLASH = -6,
-       E_AUD = -7, E_RANGE = -8, E_UNKNOWN = -9, E_BUSERR = -10 };
+       E_AUD = -7, E_RANGE = -8, E_UNKNOWN = -9, E_BUSERR = -10, E_BUSY = -11, E_LATCH = -12,
+       E_FLOAT = -13 };
+
+/* H-UDI instruction (TS3..TS0, Table 19.4) = the LAST four bits shifted into IR. Without arm only these: */
+#define JTAG_IR_IDCODE 0xE
+#define JTAG_IR_BYPASS 0xF
+#define JTAG_IR_SAMPLE 0x4
+int jtag_ir_code(int nbits, const uint8_t *in);     /* instruction a raw IR shift would load */
+bool jtag_ir_safe(int code);
 
 const char *proto_err_text(int e);
 void proto_init(const proto_ops *ops);
