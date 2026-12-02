@@ -21,18 +21,18 @@ Priorities, in order: never lose that flash, dump it non-destructively, then run
 ## Layout of this repo
 | Path | What |
 |---|---|
-| `gen/design.py` | **Source of truth**: every part and net. Generates `design.json`. |
+| `gen/design.py` | **Source of truth**: every part and net. Generates `design.json` (not committed). |
 | `gen/make_sch.py` | Builds `sh7058-devboard.kicad_sch` from the design through the KiCad IPC API. |
 | `gen/make_board.py`, `gen/place_fanout.py` | New board, net classes, netlist import, placement, BGA fanout, planes, silk. |
 | `gen/import_route.py` | Imports the Freerouting `.ses`, adds outer GND pours. |
 | `gen/verify_netlist.py` | Checks the generated schematic netlist against the design (expects 0 mismatches). |
-| `lib/` | SH7058 symbol + BP-272 footprint (generated from the HW manual tables); `stamp.pretty` + `RP2xxx_Stamp.kicad_sym` = Solder Party Stamp footprint/symbol (CC0); `rp_ref.pretty` = footprints from Raspberry Pi's RP2350 Minimal design (MIT, used by the bare-chip variant). |
+| `lib/` | SH7058 symbol + BP-272 footprint (generated from the HW manual tables); `stamp.pretty` + `RP2xxx_Stamp.kicad_sym` = Solder Party Stamp footprint/symbol (CC0). |
 | `REWORK_PLAN.md` | Why the board is the way it is (manual references, mode table, dump-path ranking). |
 | `VALIDATION_revC.md` | Design review of rev C and the fixes that became rev D. |
 | `VALIDATION_revD.md` | Independent rev D review against the primary datasheets (every finding cited), defects fixed, known limits. |
 | `firmware/` | RP2350 firmware, Python host CLI and a single-file Web Serial UI. |
 | `fab/` | Gerbers/drill zip, BOM, pick-and-place for the last routed revision. |
-| `renders/` | Board renders. |
+| `renders/` | Renders of the current routed board. Earlier revisions are in the git history. |
 
 ## Rebuilding
 You need KiCad 10.99/11 (master) with the IPC API, plus [kicad-mcp](https://github.com/) helpers (set
@@ -54,7 +54,7 @@ Rev D: routed, DRC clean, schematic parity clean, reviewed against the datasheet
 
 ## Licences
 SH7058 symbol/footprint and generators: this repo. Stamp XL footprint/symbol: Solder Party, CC0. Stamp XL module design
-(used for its pad map only): CERN-OHL. `rp_ref.pretty`: Raspberry Pi, MIT.
+(used for its pad map only): CERN-OHL.
 
 ## Ordering from JLCPCB
 Upload these three files from `fab/`:

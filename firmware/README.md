@@ -21,7 +21,7 @@ The on-board RP2350B does all of the following:
 ```sh
 export PICO_SDK_PATH=$HOME/pico-sdk   # pico-sdk 2.2.0
 taskset -c 0-7 nice -n 19 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-taskset -c 0-7 nice -n 19 ninja -C build -j8      # never more: see atlas-heavy-jobs
+ninja -C build
 ```
 
 ## Typical dump session

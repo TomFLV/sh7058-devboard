@@ -19,3 +19,8 @@ _autosave-*
 firmware/build/
 firmware/test/test_host
 __pycache__/
+
+# generated / intermediate
+__pycache__/
+route/
+gen/design.json
