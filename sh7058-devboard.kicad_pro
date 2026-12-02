@@ -671,10 +671,29 @@
         "pcb_color": "rgba(0, 0, 0, 0.000)",
         "priority": 0,
         "schematic_color": "rgba(0, 0, 0, 0.000)",
-        "track_width": 0.25,
+        "track_width": 0.3,
         "tuning_profile": "",
         "via_diameter": 0.5,
         "via_drill": 0.25,
+        "wire_width": 6
+      },
+      {
+        "bus_width": 12,
+        "clearance": 0.2,
+        "diff_pair_gap": 0.25,
+        "diff_pair_via_gap": 0.25,
+        "diff_pair_width": 0.2,
+        "line_style": 0,
+        "microvia_diameter": 0.3,
+        "microvia_drill": 0.1,
+        "name": "HiCur",
+        "pcb_color": "rgba(0, 0, 0, 0.000)",
+        "priority": 0,
+        "schematic_color": "rgba(0, 0, 0, 0.000)",
+        "track_width": 0.5,
+        "tuning_profile": "",
+        "via_diameter": 0.6,
+        "via_drill": 0.3,
         "wire_width": 6
       },
       {
@@ -706,12 +725,16 @@
     "netclass_assignments": {},
     "netclass_patterns": [
       {
-        "netclass": "Power",
-        "pattern": "+5V"
+        "netclass": "HiCur",
+        "pattern": "*VBUS"
+      },
+      {
+        "netclass": "HiCur",
+        "pattern": "*+5V_IN"
       },
       {
         "netclass": "Power",
-        "pattern": "+5V_IN"
+        "pattern": "+5V"
       },
       {
         "netclass": "Power",
@@ -723,23 +746,35 @@
       },
       {
         "netclass": "Power",
-        "pattern": "VBUS"
+        "pattern": "*AVCC"
       },
       {
         "netclass": "Power",
-        "pattern": "AVCC"
+        "pattern": "*PLLVCC"
       },
       {
         "netclass": "Power",
-        "pattern": "PLLVCC"
+        "pattern": "*DVDD"
+      },
+      {
+        "netclass": "Power",
+        "pattern": "*VREG_AVDD"
       },
       {
         "netclass": "USB",
-        "pattern": "USB_DP"
+        "pattern": "*USB_DP"
       },
       {
         "netclass": "USB",
-        "pattern": "USB_DM"
+        "pattern": "*USB_DM"
+      },
+      {
+        "netclass": "USB",
+        "pattern": "*RP_DP"
+      },
+      {
+        "netclass": "USB",
+        "pattern": "*RP_DM"
       }
     ]
   },

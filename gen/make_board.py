@@ -32,14 +32,18 @@ def rules():
     ns = d["net_settings"]
     base = dict(ns["classes"][0])
     default = dict(base, name="Default", clearance=0.127, track_width=0.127, via_diameter=0.45, via_drill=0.2)
-    power = dict(base, name="Power", clearance=0.127, track_width=0.25, via_diameter=0.5, via_drill=0.25,
+    power = dict(base, name="Power", clearance=0.127, track_width=0.3, via_diameter=0.5, via_drill=0.25,
                  priority=0, pcb_color="rgba(0, 0, 0, 0.000)")
     usb = dict(base, name="USB", clearance=0.15, track_width=0.25, via_diameter=0.45, via_drill=0.2, priority=1,
                diff_pair_width=0.25, diff_pair_gap=0.2)
-    ns["classes"] = [default, power, usb]
-    ns["netclass_patterns"] = [{"netclass": "Power", "pattern": p} for p in
-                               ("+5V", "+5V_IN", "+3V3", "GND", "VBUS", "AVCC", "PLLVCC")] + \
-                              [{"netclass": "USB", "pattern": p} for p in ("USB_DP", "USB_DM")]
+    hicur = dict(base, name="HiCur", clearance=0.2, track_width=0.5, via_diameter=0.6, via_drill=0.3, priority=0,
+                 pcb_color="rgba(0, 0, 0, 0.000)")
+    ns["classes"] = [default, power, hicur, usb]
+    # rev D (V3): generated net names carry a sheet prefix ("/VBUS"), so match with wildcards
+    ns["netclass_patterns"] = ([{"netclass": "HiCur", "pattern": p} for p in ("*VBUS", "*+5V_IN")] +
+                               [{"netclass": "Power", "pattern": p} for p in
+                                ("+5V", "+3V3", "GND", "*AVCC", "*PLLVCC", "*DVDD", "*VREG_AVDD")] +
+                               [{"netclass": "USB", "pattern": p} for p in ("*USB_DP", "*USB_DM", "*RP_DP", "*RP_DM")])
     ds = d["board"].setdefault("design_settings", {})
     r = ds.setdefault("rules", {})
     r.update(min_clearance=0.1, min_track_width=0.1, min_via_diameter=0.4, min_via_annular_width=0.1,

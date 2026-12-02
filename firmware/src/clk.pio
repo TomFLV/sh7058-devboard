@@ -1,0 +1,4 @@
+; 50 % square wave: one SET per edge, so f = sysclk / (2 * clkdiv)
+.program sqwave
+    set pins, 1
+    set pins, 0

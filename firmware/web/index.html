@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>shdev — SH7058 dev board</title>
+<style>
+  :root { --bg:#14161a; --panel:#1d2026; --fg:#d8dde4; --dim:#8a93a0; --acc:#4fa3ff; --bad:#ff5b5b; --ok:#57c27a; --warn:#f0b43c; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 system-ui, sans-serif; background:var(--bg); color:var(--fg); }
+  header { display:flex; gap:12px; align-items:center; padding:10px 16px; background:var(--panel); border-bottom:1px solid #2c313a; }
+  header h1 { font-size:16px; margin:0 12px 0 0; }
+  main { display:grid; grid-template-columns: 360px 1fr; gap:12px; padding:12px; }
+  section { background:var(--panel); border:1px solid #2c313a; border-radius:6px; padding:10px 12px; margin-bottom:12px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.05em; color:var(--dim); margin:0 0 8px; }
+  button { background:#2b3340; color:var(--fg); border:1px solid #3b4556; border-radius:4px; padding:5px 10px; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--acc); }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  button.danger { border-color:#7a2d2d; background:#3a1f22; }
+  input, select { background:#11131a; color:var(--fg); border:1px solid #3b4556; border-radius:4px; padding:4px 6px; font:inherit; }
+  input.mono, .mono { font-family: ui-monospace, Consolas, monospace; }
+  table.kv td { padding:1px 8px 1px 0; } table.kv td:first-child { color:var(--dim); }
+  #mode { font-size:22px; font-weight:600; }
+  #fweWarn { display:none; background:#5a1414; color:#fff; border:2px solid var(--bad); border-radius:4px; padding:6px 8px; margin-top:8px; font-weight:600; }
+  .row { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin:4px 0; }
+  .bar { height:6px; background:#11131a; border-radius:3px; overflow:hidden; margin:6px 0; } .bar > div { height:100%; width:0; background:var(--acc); }
+  pre { margin:0; }
+  #hex { height:420px; overflow:auto; background:#0f1116; padding:6px; border-radius:4px; font:12px/1.35 ui-monospace, Consolas, monospace; white-space:pre; }
+  #term { height:260px; overflow:auto; background:#0f1116; padding:6px; border-radius:4px; font:12px/1.35 ui-monospace, Consolas, monospace; white-space:pre-wrap; word-break:break-all; }
+  #log { height:150px; overflow:auto; font:12px/1.3 ui-monospace, Consolas, monospace; color:var(--dim); white-space:pre-wrap; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); } .dim { color:var(--dim); }
+  .pill { padding:2px 8px; border-radius:10px; font-size:12px; background:#2b3340; }
+</style>
+</head>
+<body>
+<header>
+  <h1>shdev · SH7058 dev board rev D</h1>
+  <button id="bConn">Connect control (CDC0)</button>
+  <span id="connState" class="pill">disconnected</span>
+  <span class="dim">Chrome/Edge Web Serial · pick the port named "shdev control" (usually the lower-numbered one)</span>
+</header>
+<main>
+<div>
+  <section>
+    <h2>Status</h2>
+    <div id="mode">—</div>
+    <table class="kv mono">
+      <tr><td>switches (FWE MD2 MD1 MD0)</td><td id="sBits">—</td></tr>
+      <tr><td>FWE</td><td id="sFwe">—</td></tr>
+      <tr><td>CPU clock</td><td id="sClk">—</td></tr>
+      <tr><td>ADC / error</td><td id="sAdc">—</td></tr>
+      <tr><td>firmware</td><td id="sVer">—</td></tr>
+    </table>
+    <div id="fweWarn">⚠ FWE IS HIGH — on-chip flash is WRITABLE. Remove the FLASH WRITE shunt (J9) unless you intend to program.</div>
+    <div class="row" style="margin-top:8px">
+      <select id="clkSel"><option>auto</option><option>10m</option><option>6m</option><option>off</option></select>
+      <button id="bClk">Set clock</button>
+      <button id="bReset">Reset pulse</button>
+    </div>
+  </section>
+
+  <section>
+    <h2>Dump flash (programmer mode)</h2>
+    <div class="dim">Needs switches = PROM with FWE off. Reads the MAT twice; both passes must match.</div>
+    <div class="row">
+      <select id="dumpMat"><option value="user">user MAT (1 MB)</option><option value="boot">user-boot MAT (8 KB)</option></select>
+      <button id="bDump">Dump ×2</button>
+    </div>
+    <div class="bar"><div id="dumpBar"></div></div>
+    <div id="dumpRes" class="mono" style="font-size:12px;word-break:break-all"></div>
+  </section>
+
+  <section>
+    <h2>AUD RAM monitor</h2>
+    <div class="row">
+      <select id="audSz"><option value="b">byte</option><option value="w">word</option><option value="l" selected>long</option></select>
+      <input id="audAddr" class="mono" size="9" placeholder="FFFF8000">
+      <input id="audVal" class="mono" size="9" placeholder="value">
+    </div>
+    <div class="row"><button id="bPeek">Peek</button><button id="bPoke">Poke</button><button id="bAudRst">AUD reset</button>
+      <span id="audRes" class="mono"></span></div>
+  </section>
+
+  <section>
+    <h2>JTAG (H-UDI)</h2>
+    <div class="row"><button id="bIdcode">Read IDCODE</button><span id="idRes" class="mono"></span></div>
+  </section>
+
+  <section>
+    <h2>Program / erase</h2>
+    <div class="dim">Only enabled when the board reports PROM + FWE = 1 + 6 MHz. Each operation needs a typed confirmation.</div>
+    <div class="row">
+      <select id="pgMat"><option value="user">user MAT</option><option value="boot">user-boot MAT</option></select>
+    </div>
+    <div class="row"><button id="bErase" class="danger" disabled>Erase MAT…</button></div>
+    <div class="row"><input type="file" id="pgFile"><button id="bProg" class="danger" disabled>Program file…</button></div>
+    <div class="bar"><div id="pgBar"></div></div>
+    <div id="pgRes" class="mono" style="font-size:12px"></div>
+  </section>
+
+  <section>
+    <h2>Raw command</h2>
+    <div class="row"><input id="raw" class="mono" style="flex:1" placeholder="help"><button id="bRaw">Send</button></div>
+    <div id="log"></div>
+  </section>
+</div>
+
+<div>
+  <section>
+    <h2>Hex viewer <span id="hexInfo" class="dim" style="text-transform:none"></span></h2>
+    <div class="row">
+      <input type="file" id="hexFile"> <span class="dim">or the last dump</span>
+      <input id="hexGo" class="mono" size="9" placeholder="goto addr"><button id="bGo">Go</button>
+      <button id="bSaveAgain" disabled>Save last dump</button>
+    </div>
+    <div id="hex"></div>
+  </section>
+
+  <section>
+    <h2>SCI1 terminal (CDC1 bridge — raw pass-through)</h2>
+    <div class="row">
+      <button id="bTerm">Connect bridge (CDC1)</button>
+      <select id="baud"><option>9600</option><option>19200</option><option>38400</option><option>57600</option><option selected>115200</option><option>250000</option><option>500000</option></select>
+      <label><input type="checkbox" id="termHex"> hex</label>
+      <label><input type="checkbox" id="termCR" checked> send CR</label>
+      <button id="bTermClr">Clear</button>
+    </div>
+    <div class="dim">Bytes go to the SH7058 unchanged. The firmware never talks on this port itself. Do not run a Renesas boot-mode tool here in BOOT mode unless you intend to erase the chip.</div>
+    <div id="term"></div>
+    <div class="row"><input id="termIn" class="mono" style="flex:1" placeholder="type and Enter"><button id="bTermSend" disabled>Send</button></div>
+  </section>
+</div>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const hex2 = n => n.toString(16).padStart(2, "0");
+const ARM_TOKEN = "I-ACCEPT-FLASH-WRITE";
+const MAT_SIZE = { user: 0x100000, boot: 0x2000 };
+let lastStatus = null, lastDump = null, busy = false;
+
+function log(s, cls) {
+  const el = $("log"), d = document.createElement("div");
+  d.textContent = s; if (cls) d.className = cls;
+  el.appendChild(d); while (el.childNodes.length > 300) el.removeChild(el.firstChild);
+  el.scrollTop = el.scrollHeight;
+}
+
+/* CRC32 (IEEE), matches firmware src/crc32.c */
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(buf) { let c = 0xFFFFFFFF; for (let i = 0; i < buf.length; i++) c = CRC_T[(c ^ buf[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
+async function sha256(buf) { return [...new Uint8Array(await crypto.subtle.digest("SHA-256", buf))].map(hex2).join(""); }
+
+/* ---------------- control port: line protocol with one command in flight ---------------- */
+const ctl = {
+  port: null, writer: null, pending: null, partial: "",
+  async connect() {
+    this.port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x1209, usbProductId: 0x0001 }] });
+    await this.port.open({ baudRate: 115200 });
+    this.writer = this.port.writable.getWriter();
+    this.readLoop();
+  },
+  async readLoop() {
+    const reader = this.port.readable.pipeThrough(new TextDecoderStream()).getReader();
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        this.partial += value;
+        let i;
+        while ((i = this.partial.search(/\r?\n/)) >= 0) {
+          const line = this.partial.slice(0, i).replace(/\r$/, "");
+          this.partial = this.partial.slice(this.partial[i] === "\r" ? i + 2 : i + 1);
+          if (line) this.onLine(line);
+        }
+      }
+    } catch (e) { log("control port: " + e, "bad"); }
+    setConn(false);
+  },
+  onLine(line) {
+    const p = this.pending;
+    if (!p) { log("? " + line, "dim"); return; }
+    if (line.startsWith("OK") || line.startsWith("ERR")) { this.pending = null; p.resolve({ final: line, lines: p.lines }); }
+    else if (p.onData && line.startsWith("D ")) p.onData(line);
+    else p.lines.push(line);
+  },
+  queue: Promise.resolve(),
+  /* serialised: resolves {final, lines}; rejects on ERR */
+  cmd(text, onData, quiet) {
+    const run = async () => {
+      if (!this.writer) throw new Error("not connected");
+      if (!quiet) log("> " + text);
+      const r = await new Promise((resolve, reject) => {
+        this.pending = { resolve, reject, lines: [], onData };
+        this.writer.write(new TextEncoder().encode(text + "\n")).catch(reject);
+      });
+      if (!quiet || r.final.startsWith("ERR")) log("< " + r.final, r.final.startsWith("OK") ? "ok" : "bad");
+      if (r.final.startsWith("ERR")) throw new Error(r.final);
+      return r;
+    };
+    const p = this.queue.then(run, run);
+    this.queue = p.catch(() => {});
+    return p;
+  },
+};
+
+function setConn(on) {
+  $("connState").textContent = on ? "connected" : "disconnected";
+  $("connState").className = "pill " + (on ? "ok" : "");
+  if (!on) { ctl.writer = null; lastStatus = null; renderStatus(); }
+}
+
+$("bConn").onclick = async () => {
+  if (!("serial" in navigator)) { alert("Web Serial needs Chrome or Edge (open this file directly or via localhost)."); return; }
+  try {
+    await ctl.connect(); setConn(true);
+    const v = await ctl.cmd("ver"); $("sVer").textContent = v.final.slice(3);
+    await poll();
+  } catch (e) { log(String(e), "bad"); }
+};
+
+/* ---------------- status ---------------- */
+function parseKV(line) { const o = {}; line.slice(3).split(/\s+/).forEach(kv => { const i = kv.indexOf("="); if (i > 0) o[kv.slice(0, i)] = kv.slice(i + 1); }); return o; }
+function canWrite(s) { return !!s && s.mode === "PROM" && s.fwe === "1" && s.clk === "6000000"; }
+function canRead(s) { return !!s && s.mode === "PROM" && s.fwe === "0" && s.clk !== "0"; }
+function renderStatus() {
+  const s = lastStatus;
+  const names = { RUN: "RUN · mode 2", PROM: "PROM · programmer mode", UPRG: "USER PROGRAM · mode 6", UBOOT: "USER BOOT · mode 8", BOOT: "BOOT · mode 4 (Renesas boot)", OTHER: "invalid switch combination", UNKNOWN: "unreadable (between codes)" };
+  $("mode").textContent = s ? (names[s.mode] || s.mode) : "—";
+  $("mode").className = s ? (s.mode === "OTHER" || s.mode === "UNKNOWN" ? "warn" : s.mode === "BOOT" ? "bad" : "") : "";
+  $("sBits").textContent = s ? s.bits : "—";
+  $("sFwe").innerHTML = s ? (s.fwe === "1" ? '<span class="bad">HIGH (writable)</span>' : s.fwe === "0" ? '<span class="ok">low (protected)</span>' : "?") : "—";
+  $("sClk").textContent = s ? (s.clk === "0" ? "OFF" : (s.clk / 1e6).toFixed(3) + " MHz") + " (" + s.clksel + ")" : "—";
+  $("sAdc").textContent = s ? s.adc + " / ±" + s.err : "—";
+  $("fweWarn").style.display = s && s.fwe === "1" ? "block" : "none";
+  const w = canWrite(s) && !busy;
+  $("bErase").disabled = !w; $("bProg").disabled = !w;
+  $("bDump").disabled = busy || !canRead(s);
+}
+async function poll() {
+  if (!ctl.writer || busy) return;
+  try { lastStatus = parseKV((await ctl.cmd("status", null, true)).final); } catch (e) { lastStatus = null; }
+  renderStatus();
+}
+setInterval(poll, 2000);
+
+$("bClk").onclick = () => ctl.cmd("clk " + $("clkSel").value).then(poll).catch(() => {});
+$("bReset").onclick = () => ctl.cmd("reset").catch(() => {});
+
+/* ---------------- dump ---------------- */
+async function readMat(mat, pass, total) {
+  const n = MAT_SIZE[mat], buf = new Uint8Array(n);
+  let got = 0, gap = null;
+  const r = await ctl.cmd(`read ${mat} 0 ${n.toString(16)}`, line => {
+    const sp = line.indexOf(" ", 2), a = parseInt(line.slice(2, sp), 16), h = line.slice(sp + 1);
+    if (gap !== null) return;
+    if (a !== got) { gap = a; return; }
+    for (let i = 0; i < h.length; i += 2) buf[got++] = parseInt(h.substr(i, 2), 16);
+    if ((got & 0x3FFF) === 0) $("dumpBar").style.width = (((pass - 1) * n + got) * 100 / total) + "%";
+  });
+  if (gap !== null) throw new Error(`address gap at 0x${gap.toString(16)} (expected 0x${got.toString(16)})`);
+  const kv = parseKV(r.final);
+  if (got !== n) throw new Error(`short read: ${got} of ${n}`);
+  if (parseInt(kv.crc32, 16) !== crc32(buf)) throw new Error("CRC mismatch between device and page");
+  return buf;
+}
+function download(name, data, type) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([data], { type: type || "application/octet-stream" }));
+  a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+$("bDump").onclick = async () => {
+  const mat = $("dumpMat").value, n = MAT_SIZE[mat];
+  busy = true; renderStatus(); $("dumpRes").textContent = "reading…";
+  try {
+    const t0 = performance.now();
+    const a = await readMat(mat, 1, 2 * n), ha = await sha256(a);
+    const b = await readMat(mat, 2, 2 * n), hb = await sha256(b);
+    const secs = ((performance.now() - t0) / 1000).toFixed(1);
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+    const name = `sh7058_${mat}mat_${stamp}.bin`;
+    if (ha !== hb) {
+      let i = 0; while (a[i] === b[i]) i++;
+      $("dumpRes").innerHTML = `<span class="bad">PASSES DIFFER (first at 0x${i.toString(16)})</span><br>pass1 ${ha}<br>pass2 ${hb}<br>Check contacts and clock. Both passes downloaded.`;
+      download(name + ".pass1", a); download(name + ".pass2", b);
+    } else {
+      lastDump = { data: a, name, sha: ha };
+      $("dumpRes").innerHTML = `<span class="ok">OK: 2 identical passes</span> (${secs} s)<br>sha256 ${ha}<br>crc32 ${crc32(a).toString(16).padStart(8, "0")}`;
+      download(name, a); download(name + ".sha256", `${ha}  ${name}\n`, "text/plain");
+      showHex(a, name); $("bSaveAgain").disabled = false;
+    }
+  } catch (e) { $("dumpRes").innerHTML = `<span class="bad">${e.message}</span>`; }
+  $("dumpBar").style.width = "0"; busy = false; poll();
+};
+$("bSaveAgain").onclick = () => lastDump && download(lastDump.name, lastDump.data);
+
+/* ---------------- hex viewer (virtualised) ---------------- */
+let hexData = null;
+const ROW_H = 16.2;
+function showHex(data, label) {
+  hexData = data;
+  $("hexInfo").textContent = `${label} · ${data.length} bytes`;
+  const el = $("hex"); el.innerHTML = "";
+  const spacer = document.createElement("div"); spacer.style.height = Math.ceil(data.length / 16) * ROW_H + "px"; spacer.style.position = "relative";
+  const view = document.createElement("pre"); view.style.position = "absolute"; view.style.left = "0";
+  spacer.appendChild(view); el.appendChild(spacer);
+  const render = () => {
+    const first = Math.floor(el.scrollTop / ROW_H), rows = Math.ceil(el.clientHeight / ROW_H) + 2, out = [];
+    for (let r = first; r < first + rows && r * 16 < data.length; r++) {
+      const o = r * 16, bytes = data.subarray(o, o + 16);
+      let h = "", t = "";
+      bytes.forEach((b, i) => { h += hex2(b) + (i === 7 ? "  " : " "); t += b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : "."; });
+      out.push(o.toString(16).padStart(6, "0") + "  " + h.padEnd(49) + " " + t);
+    }
+    view.style.top = first * ROW_H + "px"; view.textContent = out.join("\n");
+  };
+  el.onscroll = render; render();
+}
+$("hexFile").onchange = async e => { const f = e.target.files[0]; if (f) showHex(new Uint8Array(await f.arrayBuffer()), f.name); };
+$("bGo").onclick = () => { const a = parseInt($("hexGo").value, 16); if (hexData && !isNaN(a)) $("hex").scrollTop = Math.floor(a / 16) * ROW_H; };
+
+/* ---------------- AUD / JTAG / raw ---------------- */
+$("bPeek").onclick = () => ctl.cmd(`aud read ${$("audSz").value} ${$("audAddr").value}`).then(r => $("audRes").textContent = r.final.slice(3)).catch(e => $("audRes").textContent = e.message);
+$("bPoke").onclick = () => ctl.cmd(`aud write ${$("audSz").value} ${$("audAddr").value} ${$("audVal").value}`).then(() => $("audRes").textContent = "written").catch(e => $("audRes").textContent = e.message);
+$("bAudRst").onclick = () => ctl.cmd("aud reset").then(() => $("audRes").textContent = "AUD reset").catch(e => $("audRes").textContent = e.message);
+$("bIdcode").onclick = () => ctl.cmd("jtag idcode").then(r => {
+  const v = r.final.slice(3);
+  $("idRes").innerHTML = v + (v === "001d200f" ? ' <span class="ok">SH7058 ✓</span>' : ' <span class="warn">unexpected (SH7058 = 001d200f)</span>');
+}).catch(e => $("idRes").textContent = e.message);
+const sendRaw = () => { const t = $("raw").value.trim(); if (t) ctl.cmd(t, l => log(l, "dim")).then(r => r.lines.forEach(l => log(l, "dim"))).catch(() => {}); };
+$("bRaw").onclick = sendRaw; $("raw").onkeydown = e => { if (e.key === "Enter") sendRaw(); };
+
+/* ---------------- program / erase ---------------- */
+function confirmTyped(what) {
+  const want = what.toUpperCase();
+  const got = prompt(`This will ${what} on the SH7058's on-chip flash. It cannot be undone.\nHave you dumped and verified the MAT first?\n\nType exactly:  ${want}`);
+  return got === want;
+}
+async function arm() { await ctl.cmd("arm " + ARM_TOKEN); return performance.now(); }
+$("bErase").onclick = async () => {
+  const mat = $("pgMat").value;
+  if (!canWrite(lastStatus) || !confirmTyped(`erase ${mat} mat`)) return;
+  busy = true; renderStatus(); $("pgRes").textContent = "erasing (up to 40 s)…";
+  try { await arm(); await ctl.cmd("erase " + mat); $("pgRes").innerHTML = '<span class="ok">erase OK</span>'; }
+  catch (e) { $("pgRes").innerHTML = `<span class="bad">${e.message}</span>`; }
+  busy = false; poll();
+};
+$("bProg").onclick = async () => {
+  const mat = $("pgMat").value, f = $("pgFile").files[0];
+  if (!f) { alert("Choose a .bin file first"); return; }
+  const data = new Uint8Array(await f.arrayBuffer());
+  if (data.length > MAT_SIZE[mat]) { alert(`File is ${data.length} bytes; the ${mat} MAT is ${MAT_SIZE[mat]}`); return; }
+  if (!canWrite(lastStatus) || !confirmTyped(`program ${mat} mat`)) return;
+  busy = true; renderStatus();
+  try {
+    let armedAt = await arm(), done = 0, skipped = 0;
+    const pages = Math.ceil(data.length / 128);
+    for (let p = 0; p < pages; p++) {
+      const page = new Uint8Array(128).fill(0xFF); page.set(data.subarray(p * 128, p * 128 + 128));
+      if (page.every(b => b === 0xFF)) { skipped++; continue; }      /* erased state already */
+      if (performance.now() - armedAt > 20000) armedAt = await arm();
+      await ctl.cmd(`prog ${mat} ${(p * 128).toString(16)} ${[...page].map(hex2).join("")}`, null, true);
+      done++;
+      if ((p & 15) === 0) { $("pgBar").style.width = (p * 100 / pages) + "%"; $("pgRes").textContent = `page ${p}/${pages}`; }
+    }
+    $("pgRes").innerHTML = `<span class="ok">programmed ${done} pages (${skipped} blank skipped)</span>. Now dump and compare.`;
+  } catch (e) { $("pgRes").innerHTML = `<span class="bad">${e.message}</span>`; }
+  $("pgBar").style.width = "0"; busy = false; poll();
+};
+
+/* ---------------- bridge terminal ---------------- */
+const term = { port: null, writer: null };
+function termOut(bytes) {
+  const el = $("term");
+  el.textContent += $("termHex").checked ? [...bytes].map(hex2).join(" ") + " " : new TextDecoder().decode(bytes);
+  if (el.textContent.length > 200000) el.textContent = el.textContent.slice(-100000);
+  el.scrollTop = el.scrollHeight;
+}
+$("bTerm").onclick = async () => {
+  try {
+    if (term.port) { try { term.writer.releaseLock(); await term.port.close(); } catch (e) {} term.port = null; $("bTerm").textContent = "Connect bridge (CDC1)"; $("bTermSend").disabled = true; return; }
+    term.port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x1209, usbProductId: 0x0001 }] });
+    if (ctl.port && term.port === ctl.port) { term.port = null; alert("That is the control port; pick the other shdev port (SCI1 bridge)."); return; }
+    await term.port.open({ baudRate: +$("baud").value });         /* line coding -> firmware sets UART0 baud */
+    term.writer = term.port.writable.getWriter();
+    $("bTerm").textContent = "Disconnect bridge"; $("bTermSend").disabled = false;
+    const reader = term.port.readable.getReader();
+    (async () => { try { for (;;) { const { value, done } = await reader.read(); if (done) break; termOut(value); } } catch (e) { log("bridge: " + e, "bad"); } })();
+  } catch (e) { log(String(e), "bad"); term.port = null; }
+};
+$("baud").onchange = () => { if (ctl.writer) ctl.cmd("baud " + $("baud").value).catch(() => {}); };
+const termSend = () => {
+  if (!term.writer) return;
+  let t = $("termIn").value;
+  let bytes;
+  if ($("termHex").checked) {
+    const h = t.replace(/\s+/g, "");
+    if (!/^([0-9a-fA-F]{2})*$/.test(h)) { alert("hex mode: even number of hex digits"); return; }
+    bytes = new Uint8Array((h.match(/../g) || []).map(x => parseInt(x, 16)));
+  } else bytes = new TextEncoder().encode(t + ($("termCR").checked ? "\r" : ""));
+  term.writer.write(bytes); $("termIn").value = "";
+};
+$("bTermSend").onclick = termSend; $("termIn").onkeydown = e => { if (e.key === "Enter") termSend(); };
+$("bTermClr").onclick = () => $("term").textContent = "";
+renderStatus();
+</script>
+</body>
+</html>

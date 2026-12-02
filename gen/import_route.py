@@ -27,6 +27,11 @@ print(f"session import: skipped {r.skipped_count}")
 if r.report:
     print(r.report[:2000])
 
+# temporary autorouter keep-outs over the hand-placed regulator copper (place_fanout.py) go away now
+tmp = [z for z in b.get_zones() if z.name == "ROUTE-KEEPOUT"]
+b.remove_items(tmp)
+print(f"removed {len(tmp)} route keep-outs")
+
 # outer-layer GND pours (lowest priority, so they flow around everything else)
 import place_fanout_zone as pz  # noqa: E402
 from make_board import BL_, BT_, BR_, BB_  # noqa: E402

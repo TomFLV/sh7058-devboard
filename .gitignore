@@ -16,3 +16,5 @@ _autosave-*
 ~*.lck
 # firmware build output
 firmware/build/
+firmware/test/test_host
+__pycache__/
