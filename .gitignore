@@ -1,0 +1,18 @@
+# generated / intermediate
+gen/*.net
+gen/*.xml
+gen/*.json
+!gen/design.json
+gen/netdump.txt
+gen/board_*.kicad_pcb
+gen/*_rev[ABC].py
+gen/__pycache__/
+route/fr.log
+*.kicad_prl
+*-backups/
+fp-info-cache
+\#auto_saved_files#
+_autosave-*
+~*.lck
+# firmware build output
+firmware/build/

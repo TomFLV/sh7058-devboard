@@ -1,0 +1,5 @@
+(version 1)
+(rule "outer GND pours: one thermal spoke is enough (pads also reach In1 GND or are routed)"
+  (layer outer)
+  (condition "A.NetName == 'GND'")
+  (constraint min_resolved_spokes 1))
