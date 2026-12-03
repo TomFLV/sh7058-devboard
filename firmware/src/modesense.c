@@ -14,7 +14,8 @@
  *     (~1/(100k * 500k) = 20 pF), not a DC load: each conversion shares charge with the 10 nF filter, which moves
  *     the node by <= 20p/10n = 0.2 % of (previous sample - node). The previous sample is the same node (only ADC6
  *     is ever converted) except the very first one, which is discarded (4 dummy reads). Budget +-0.2 % FS = +-8
- *     counts anyway. Sampling runs at 50 kS/s, so the filter recovers (tau 0.53 ms) between bursts.
+ *     counts anyway. board_mode_adc() spaces the conversions about 22 us apart, so one burst lasts about 0.8 ms
+ *     (longer than the node's tau of 0.53 ms) and the filter recovers between bursts.
  *   - 1 % sense resistors, 5 % strap resistors: about +-25 counts; ADC noise (ENOB 9) averaged: +-10 counts.
  *   Total <= ~110 counts < 138 (see MODESENSE_TOL): may read UNKNOWN at the extremes, never a wrong mode.
  *   Margin: simulation stays wrong-free up to ~1.3 uA leakage; at 3 uA (3x spec) wrong decodes DO occur.

@@ -52,6 +52,53 @@ class T(unittest.TestCase):
         real = bytes(random.randrange(256) for _ in range(8192)) + b"\xff" * 100000
         self.assertEqual(shdev.assess(real), [])                          # sparse but real: plausible
 
+    def test_dead_address_lines(self):
+        import random
+        random.seed(2)
+        real = bytes(random.randrange(256) for _ in range(4096))
+        self.assertEqual(shdev.dead_address_lines(real), [])
+        self.assertEqual(shdev.dead_address_lines(real[:2048] * 2), [11])           # A11 open: halves repeat
+        a3 = bytes(real[i & ~8] for i in range(4096))                              # A3 stuck low
+        self.assertEqual(shdev.dead_address_lines(a3), [3])
+        self.assertTrue(any("A11" in r for r in shdev.assess(real[:2048] * 2)))
+        self.assertEqual(shdev.dead_address_lines(real[:1000]), [])                # not a power of two: no claim
+        sparse = real[:2048] + b"\xff" * 2048                                      # half blank is still real
+        self.assertEqual(shdev.assess(sparse), [])
+
+    def test_one_command_per_line(self):
+        for bad in ("ver\narm I-ACCEPT-FLASH-WRITE\nerase user", "ver\rerase user", "status\x00", "", "   "):
+            with self.assertRaises(shdev.ShdevError):
+                shdev.check_command(bad)
+        self.assertEqual(shdev.check_command("read user 0 20"), "read user 0 20")
+
+    def test_lines_refuse_and_resync(self):
+        class FakeSerial:
+            def __init__(self, stale, replies):
+                self.stale, self.replies, self.sent, self.timeout = stale, list(replies), [], 60
+            def read(self, n):
+                d, self.stale = self.stale, b""
+                return d
+            def write(self, b):
+                self.sent.append(b)
+            def readline(self):
+                return self.replies.pop(0) if self.replies else b""
+        dev = object.__new__(shdev.Shdev)
+        dev.s, dev.dirty = FakeSerial(b"D 00000000 ff\r\nOK n=1 crc32=0\r\n", [b"OK shdev\r\n"]), True
+        with self.assertRaises(shdev.ShdevError):                               # nothing is sent for a bad line
+            list(dev.lines("ver\nerase user"))
+        self.assertEqual(dev.s.sent, [])
+        self.assertEqual(list(dev.lines("ver")), ["OK shdev"])                   # stale output was discarded first
+        self.assertEqual((dev.s.sent, dev.s.stale, dev.dirty, dev.s.timeout), ([b"ver\n"], b"", False, 60))
+        dev.s.replies = [b"D 00000000 00\r\n", b"D 00000020 00\r\n", b"OK n=40 crc32=0\r\n"]
+        g = dev.lines("read user 0 40")
+        next(g)                                                                  # caller gives up mid-stream
+        g.close()
+        self.assertTrue(dev.dirty)                                               # next command must resync
+        dev.s.replies = []
+        with self.assertRaisesRegex(shdev.ShdevError, "timeout"):
+            list(dev.lines("status"))
+        self.assertTrue(dev.dirty)
+
     def test_check_dump_ready(self):
         ok = {"mode": "PROM", "fwe": "0", "clk": "6000000", "bits": "0011", "latched": "0011"}
         self.assertIsNone(shdev.check_dump_ready(ok))

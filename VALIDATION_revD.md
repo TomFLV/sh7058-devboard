@@ -58,6 +58,26 @@ lists what the sources were checked for.
 - **Other items:** reads at 10 MHz, JTAG EXTEST/CLAMP/HIGHZ unprotected, clock changes without reset, AUD write in
   FWE = 1 modes, the mode-sense leakage model, AUD release after use, and documentation errors.
 
+## Firmware 0.3.0: second code review (2026-12-02)
+A read of the firmware, host CLI and web UI against PROTOCOL.md found the following; all are fixed in 0.3.0.
+
+| # | Defect | Fix |
+|---|---|---|
+| F1 | `board_init()` drove RST_DRV high before `main()` decided whether a reset was safe, so an RP2350-only restart reset an SH7058 running with FWE high. The POR flag it relied on could not be shown to distinguish the cases. | RST_DRV is left undriven during start-up. Every boot runs the reset only if it is not risky; otherwise the clock is restored and the mode stays unlatched. `test_board.c` checks that the line is never asserted. |
+| F2 | The dump checks looked only at data lines. An open or stuck address ball gives a repeating image that passes two-pass compare and CRC. | Host CLI and web UI flag any address bit that makes no difference (`dead_address_lines`). |
+| F3 | `shdev.py raw` checked only the first word, so an embedded newline could carry `arm` and `erase`. | Every command is one line without control characters, checked before anything is sent (CLI and web). |
+| F4 | One `arm` covered erase, prog, risky reset, AUD write and JTAG; several did not consume it; it survived a USB disconnect and could revive after the millisecond counter wrapped. | An arm covers one action. A `prog` run converts it to a prog-only window for that MAT. It is dropped on disconnect and cleared on expiry. Boot and auto-clock can never spend it. |
+| F5 | `out_line()` looped forever if the host stopped reading, with A0-A19 driven during a `read`. | 2 s stall timeout; the read releases the bus and returns `ERR 5`. |
+| F6 | Web UI: a dropped port left the command queue blocked; after an aborted command, late output could be taken as the next reply (also in the CLI). | Pending command is rejected on disconnect or 60 s of silence; both hosts wait for the line to go quiet before the next command. |
+| F7 | Device-supplied text was inserted into the page as HTML. | Escaped. |
+| F8 | `test/run_tests.sh` had CRLF endings on Windows checkouts and discarded the Python result, so it exited 0 without running anything. | `.gitattributes` keeps `*.sh` LF; the script fails on any error. |
+| F9 | MODE_SENSE conversions ran back to back (about 500 kS/s), so both reads of a "stable" check fitted inside one filter time constant. | Conversions are spaced about 22 us apart; one burst is about 0.8 ms. |
+| F10 | Auto-program data cycles were 2 us apart. | 20 us: tnxtc applies between the data bytes too (Fig. 23.36). |
+| F11 | Smaller items: `ERR 9` for known commands with wrong arguments; any nibble with bit 0 set counted as AUD Ready (a floating bus reads 1111); `clk_set_hz` stopped the clock before validating; a long `reset` stalled USB; ready time wrapped after 24.8 days. | Fixed; see `PROTOCOL.md`. |
+
+Verification: firmware builds with pico-sdk 2.2.0 without warnings in `src/`; `test/run_tests.sh` passes. None of
+this has run on hardware. `prom.c`, `aud.c` and `clk.c` still have no host tests.
+
 ## Known limits (accepted or not checkable from documents)
 - **Unused I/O left open.** In MCU modes (2/4/6/8), 108 port pins and 32 AN pins float until firmware configures
   them. The manual's general precautions ask for unused inputs to be fixed. Programmer mode explicitly allows them

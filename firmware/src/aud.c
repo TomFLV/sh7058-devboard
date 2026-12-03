@@ -78,7 +78,7 @@ static uint8_t clk_in_nib(void) {           /* AUD changes after the falling edg
 static int aud_gate(bool write) {
     int rc = board_gate(NEED_AUD);
     if (rc) return rc;
-    if (write && ((board_latched_bits() >> 3) & 1) && !proto_armed()) return E_NOTARMED;  /* FWE high */
+    if (write && ((board_latched_bits() >> 3) & 1) && !proto_take_arm()) return E_NOTARMED;  /* FWE high: one arm per write */
     return 0;
 }
 
@@ -118,10 +118,12 @@ static int frame(bool write, int size, uint32_t addr, uint32_t wval, uint32_t *r
     int k;
     for (k = 0; k < AUD_READY_MAX; k++) {
         n = clk_in_nib();
-        if (n & 1) break;
+        if (n) break;                                        /* not-ready is 0000; anything else ends the wait */
         if ((k & 1023) == 1023) board_yield();
     }
-    if (k == AUD_READY_MAX) rc = E_AUD;
+    /* Ready flag = 0 BE CE 1 (20.4.2). Any other nibble (bit 3 set, or bit 0 clear) is not an answer from the AUD:
+     * with nothing driving, the SH7058 pull-ups read 1111. Report that as "no response", never as data. */
+    if (k == AUD_READY_MAX || (n & 8) || !(n & 1)) rc = E_AUD;
     else if (n & 2) rc = E_ARGS;
     else if (n & 4) rc = E_BUSERR;
     gpio_put(PIN_AUDSYNC, 1);                                /* negate: data output starts */

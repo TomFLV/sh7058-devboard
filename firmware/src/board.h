@@ -38,21 +38,25 @@
 
 enum need { NEED_PROM, NEED_AUD, NEED_JTAG };
 
-void board_init(void);                 /* safe idle levels for every SH7058-facing pin */
+void board_init(void);                 /* safe idle levels for every SH7058-facing pin; RST_DRV is NOT asserted */
 void board_hiz(uint64_t mask);         /* input, no pulls, input buffer off */
 mode_reading board_mode(void);
 mode_reading board_mode_stable(void);  /* two agreeing reads, else bits = -1 */
 uint16_t board_mode_adc(void);
 void board_yield(void);                /* keep USB + UART bridge alive inside long operations */
+bool board_host_stalled(void);         /* main.c: the host stopped reading the control port; abort long output */
 
 /* Reset state machine. The SH7058 latches MD0-2/FWE-dependent mode at RES release, so every bus/AUD/JTAG
  * operation requires: a reset issued by this firmware since boot, current switches == switches at that reset,
  * and release + MAX811 max + settling elapsed. */
 bool board_reset_is_risky(void);       /* FWE high in a CPU-running mode (BOOT/UPRG/UBOOT) or unreadable */
-int  board_reset_cycle(uint32_t ms, bool boot); /* assert -> (auto) clock change -> wait -> release */
+/* assert -> (auto) clock change -> wait -> release. A risky reset needs the arm: with may_use_arm it is taken
+ * (single use); without (boot, auto clock) the cycle is refused and RST_DRV is not touched. */
+int  board_reset_cycle(uint32_t ms, bool may_use_arm);
+void board_reset_release(void);        /* drive RST_DRV low (not asserted) without a reset cycle */
 int  board_gate(enum need need);       /* 0 or E_LATCH / E_MODE / E_BUSY / E_CLOCK */
 int  board_latched_bits(void);         /* -1 = unknown */
-int32_t board_ready_in_ms(void);       /* <= 0 when settled */
+int32_t board_ready_in_ms(void);       /* 0 when settled, -1 when no reset has been issued */
 bool board_switches_changed(void);
 
 /* clock (clk.c) */

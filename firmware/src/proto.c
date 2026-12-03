@@ -4,8 +4,9 @@
 #include <stdlib.h>
 
 static const proto_ops *O;
+enum { ARM_NONE = 0, ARM_ANY = 1, ARM_PROG = 2 };
+static int arm_state, arm_mat;
 static uint32_t armed_at;
-static bool armed;
 
 #define USER_MAT_SIZE 0x100000u
 #define BOOT_MAT_SIZE 0x2000u
@@ -15,7 +16,7 @@ const char *proto_err_text(int e) {
     case E_ARGS: return "bad arguments";
     case E_MODE: return "refused: switches are not in the required mode";
     case E_NOTARMED: return "refused: not armed (send: arm " ARM_TOKEN ")";
-    case E_CLOCK: return "refused: CPU clock must be 6 MHz for programmer mode";
+    case E_CLOCK: return "refused: RP_CLK is not what this needs (6 MHz for programmer mode, running for AUD/JTAG)";
     case E_TIMEOUT: return "timeout";
     case E_FLASH: return "flash reported abnormal end";
     case E_AUD: return "AUD no response";
@@ -28,9 +29,29 @@ const char *proto_err_text(int e) {
     }
 }
 
-void proto_init(const proto_ops *ops) { O = ops; armed = false; }
-void proto_disarm(void) { armed = false; }
-bool proto_armed(void) { return armed && (O->now_ms() - armed_at) < ARM_WINDOW_MS; }
+void proto_init(const proto_ops *ops) { O = ops; arm_state = ARM_NONE; }
+void proto_disarm(void) { arm_state = ARM_NONE; }
+
+/* Expiry clears the state, so an old arm can never come back when the millisecond counter wraps. */
+void proto_poll(void) {
+    if (arm_state != ARM_NONE && (O->now_ms() - armed_at) >= ARM_WINDOW_MS) arm_state = ARM_NONE;
+}
+int proto_arm_state(void) { proto_poll(); return arm_state; }
+bool proto_armed(void) { return proto_arm_state() == ARM_ANY; }
+bool proto_take_arm(void) {
+    if (!proto_armed()) return false;
+    arm_state = ARM_NONE;
+    return true;
+}
+
+/* prog: the general arm becomes a prog-only window for this MAT; later pages only extend that window. */
+static bool prog_authorised(int mat) {
+    proto_poll();
+    if (arm_state == ARM_ANY) { arm_state = ARM_PROG; arm_mat = mat; }
+    else if (!(arm_state == ARM_PROG && arm_mat == mat)) return false;
+    armed_at = O->now_ms();
+    return true;
+}
 
 int jtag_ir_code(int nbits, const uint8_t *in) {
     int c = 0;
@@ -137,20 +158,20 @@ void proto_line(const char *line, out_fn out) {
         }
     } else if (!strcmp(c, "arm") && argc == 2) {
         if (strcmp(argv[1], ARM_TOKEN)) rc = E_ARGS;
-        else { armed = true; armed_at = O->now_ms(); rc = 0; strcpy(msg, "armed 30 s: erase/reset/clk use it up; prog/aud write/jtag pages may reuse it in the window"); }
+        else { arm_state = ARM_ANY; armed_at = O->now_ms(); rc = 0; strcpy(msg, "armed 30 s for one action; a prog run keeps a prog-only window open"); }
     } else if (!strcmp(c, "erase") && argc == 2) {
         int mat = mat_of(argv[1]);
         if (mat < 0) rc = E_ARGS;
-        else if (!proto_armed()) rc = E_NOTARMED;
-        else { proto_disarm(); rc = O->erase(mat); }
+        else if (!proto_take_arm()) rc = E_NOTARMED;
+        else rc = O->erase(mat);
     } else if (!strcmp(c, "prog") && argc == 4) {
         int mat = mat_of(argv[1]);
         uint8_t page[128];
         if (mat < 0 || !parse_hex_u32(argv[2], &a) || (a & 0x7f) || parse_hex_bytes(argv[3], page, 128) != 128)
             rc = E_ARGS;
         else if ((uint64_t)a + 128 > (mat ? BOOT_MAT_SIZE : USER_MAT_SIZE)) rc = E_RANGE;
-        else if (!proto_armed()) rc = E_NOTARMED;
-        else rc = O->prog(mat, a, page);          /* the arm window covers a run of pages */
+        else if (!prog_authorised(mat)) rc = E_NOTARMED;
+        else if ((rc = O->prog(mat, a, page))) proto_disarm();   /* a failed page ends the run */
     } else if (!strcmp(c, "fstatus") && argc == 1) {
         uint8_t code = 0;
         rc = O->fstatus(&code);
@@ -175,7 +196,7 @@ void proto_line(const char *line, out_fn out) {
             int nbytes = parse_hex_bytes(argv[4], in, 32);
             bool ir = argv[2][0] == 'i';
             if (nb < 1 || nb > 256 || nbytes != (nb + 7) / 8 || (ir && nb < 4)) rc = E_ARGS;
-            else if (ir && !jtag_ir_safe(jtag_ir_code(nb, in)) && !proto_armed()) rc = E_NOTARMED;
+            else if (ir && !jtag_ir_safe(jtag_ir_code(nb, in)) && !proto_take_arm()) rc = E_NOTARMED;
             else {
                 rc = O->jtag_shift(ir, nb, in, ob);
                 for (int i = 0; i < nbytes; i++) sprintf(msg + 2 * i, "%02x", ob[i]);
@@ -184,9 +205,10 @@ void proto_line(const char *line, out_fn out) {
     } else if (!strcmp(c, "baud") && argc == 2) {
         n = (uint32_t)strtoul(argv[1], NULL, 10);
         rc = (n < 300 || n > 1000000) ? E_ARGS : O->baud(n);
-    } else if (!strcmp(c, "status") || !strcmp(c, "clk") || !strcmp(c, "read") || !strcmp(c, "arm") ||
-               !strcmp(c, "erase") || !strcmp(c, "prog") || !strcmp(c, "fstatus") || !strcmp(c, "baud")) {
-        rc = E_ARGS;
+    } else if (!strcmp(c, "status") || !strcmp(c, "clk") || !strcmp(c, "reset") || !strcmp(c, "read") ||
+               !strcmp(c, "arm") || !strcmp(c, "erase") || !strcmp(c, "prog") || !strcmp(c, "fstatus") ||
+               !strcmp(c, "aud") || !strcmp(c, "jtag") || !strcmp(c, "baud")) {
+        rc = E_ARGS;                              /* known command, wrong argument count */
     }
     reply(out, rc, msg);
 }

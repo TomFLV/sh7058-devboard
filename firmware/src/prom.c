@@ -4,7 +4,8 @@
  * clock is 6 MHz. read additionally needs FWE = 0, erase/prog FWE = 1 + arm. CE/OE/WE (via U12) are driven
  * high whenever idle; A/D go back to high-Z inputs before returning.
  *
- * Timing (Tables 23.22-23.28, VCC 3.3 V): tnxtc >= 20 us between command cycles; twep >= 70 ns;
+ * Timing (Tables 23.22-23.28, VCC 3.3 V): tnxtc >= 20 us between write cycles, including between the data
+ * bytes of an auto-program (Fig. 23.36 shows tnxtc on both sides of each data cycle); twep >= 70 ns;
  * tds/tdh >= 50 ns; tacc <= 20 us; twsts/tests >= 1 ms before status polling; twrite <= 3000 ms;
  * terase <= 40000 ms. Extra delay per edge: U12 (~5 ns) + 1k into the pin capacitance (~10 ns). */
 #include <stdio.h>
@@ -134,6 +135,7 @@ int prom_read(int mat, uint32_t addr, uint32_t len, out_fn out, uint32_t *crc) {
         int k = snprintf(txt, sizeof txt, "D %08lx ", (unsigned long)(addr + off));
         for (uint32_t i = 0; i < n; i++) k += snprintf(txt + k, sizeof txt - k, "%02x", line[i]);
         out(txt);
+        if (board_host_stalled()) { bus_release(); return E_TIMEOUT; }   /* nobody is reading: stop driving A */
         board_yield();
         if ((off & 0xFFF) == 0xFE0) {               /* every 4 KB: switches unchanged since the reset? */
             if (board_switches_changed()) { bus_release(); return E_LATCH; }
@@ -168,7 +170,7 @@ int prom_prog(int mat, uint32_t addr, const uint8_t page[128]) {
     if ((rc = float_check(addr, 128))) { bus_release(); return rc; }
     write_cycle(0, mat ? 0x45 : 0x40, T_NXTC_US);   /* 1st cycle: command */
     for (int i = 0; i < 128; i++)                    /* 2nd..129th: address on 2nd, held after */
-        write_cycle(addr, page[i], 2);
+        write_cycle(addr, page[i], T_NXTC_US);
     rc = poll_end(T_WRITE_MS);
     bus_release();
     return rc;

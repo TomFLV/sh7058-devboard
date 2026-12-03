@@ -7,7 +7,7 @@ Electrical basis (SH7058 HW manual REJ09B0046-0300H Rev.3.00):
     needs 3.3 V; single-chip modes 3/5/7/9 (PVCC1 = 5 V) are deliberately not supported.
     PVCC2 = AVCC = 5 V +-0.5, AVref 4.5 V..AVCC (Table 27.4).
   * Power sequencing (27.3.1): VCC up before PVCC -> +5V is a load switch enabled 350 ms after
-    +3V3 is good (MCP100-300D); MAX811M watches +5V, so RES releases last.
+    +3V3 is good (MCP100-300D); MAX811L watches +5V, so RES releases last.
   * VCL: 0.33-0.47 uF to GND per pin, never driven.  PLL: Rp 200R VCC->PLLVCC, 0.1 uF
     PLLVCC-PLLVSS, PLLCAP tied to PLLVSS (Fig. 5.9).  Crystal 10 MHz (as DDU310), Rd = 0,
     CL 18-22 pF, ESR <= 50R (Tables 5.4/5.5).
@@ -16,7 +16,8 @@ Electrical basis (SH7058 HW manual REJ09B0046-0300H Rev.3.00):
     All off = mode 2 (DDU native).  PROM read = MD2+MD0 ON, FWE off.  See REWORK_PLAN.md.
   * CAN RX inputs PG0/PL11 are CMOS 0.7*PVCC2 -> 5 V-logic transceivers (TJA1051T).
   * HCAN0 = PB10/PB11 (default) or PD13/PG0 via solder jumpers; HCAN1 = PL10/PL11 (Fig. 16.14).
-  * Boot mode loader uses SCI1: TxD1 = PC0 (V11), RxD1 = PC1 (U11) -> RP2350 UART0 via TXB0108.
+  * Boot mode loader uses SCI1: TxD1 = PC0 (V11), RxD1 = PC1 (U11) -> RP2350 UART0 (TX through U12
+    SN74LVC8T245, RX through a 10k/20k divider).
   * rev C: no breakout headers; only dump/program balls connected, all parts top side (hot-plate reflow).
 """
 import json
@@ -112,7 +113,7 @@ for b in ("A1", "A20", "Y1", "Y20"):
 add("U1", "SH7058:SH7058", "HD64F7058BP80", "SH7058:Renesas_BP-272_21.0x21.0mm_Layout20x20_P1.0mm",
     u1, "mcu", "SH7058 SH-2E, 1 MB flash, 80 MHz")
 
-# --- decoupling: one 100 nF per supply ball (placed under the BGA), bulk near the chip
+# --- decoupling: one 100 nF per supply ball (top side, just outside the rework zone), bulk near the chip
 for ball, name in sorted(BALLS.items()):
     if name == "Vcc":
         cap("+3V3", "GND", "100n", group="decouple", note=f"at {ball}")
@@ -165,7 +166,7 @@ add(nxt("SW"), "Switch:SW_DIP_x03", "MODE", "DIP3",
 add("J9", "Connector_Generic:Conn_01x02", "FLASH WRITE", "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical",
     {"1": "+3V3", "2": "FWE"}, "mode", "shunt = FWE high (flash writable)")
 
-# --- reset: MAX811M (4.38 V on switched +5V) drives RES; ~MR from button or RP2350 GPIO43
+# --- reset: MAX811L (4.63 V on switched +5V) drives RES; ~MR from the button or RP2350 GPIO43 via Q1
 add("U2", "Power_Supervisor:MAX811LEUS-T", "MAX811LEUS-T", "Package_TO_SOT_SMD:SOT-143",
     {"1": "GND", "2": "~{RES}", "3": "~{MR}", "4": "+5V"}, "reset", "4.63 V on switched +5V (PVCC2 >= 4.5 V, Table 27.4): RES releases last")
 cap("+5V", "GND", "100n", group="reset")
@@ -296,8 +297,6 @@ add(nxt("D"), "Device:LED_Small", "red", "LED", {"1": "WDTOVF", "2": "LED_WDT_A"
 res("+5V", "LED_WDT_A", "2k2", group="led")
 add(nxt("D"), "Device:LED_Small", "red", "LED", {"1": "LED_FWE_K", "2": "FWE"}, "led", "flash writable")
 res("LED_FWE_K", "GND", "1k", group="led")
-
-# TXB0108 OE (V6): low until 10 ms after the +5V switch is enabled (TI SCES643L sec. 9)
 
 # mounting holes (V10)
 for i in range(1, 5):

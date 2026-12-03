@@ -155,9 +155,14 @@ const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; 
 function crc32(buf) { let c = 0xFFFFFFFF; for (let i = 0; i < buf.length; i++) c = CRC_T[(c ^ buf[i]) & 0xFF] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; }
 async function sha256(buf) { return [...new Uint8Array(await crypto.subtle.digest("SHA-256", buf))].map(hex2).join(""); }
 
+/* Text that came from the device or from a file name is never parsed as HTML. */
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
 /* ---------------- control port: line protocol with one command in flight ---------------- */
+const CMD_SILENCE_MS = 60000;   /* longest silent command: erase, up to 45 s */
+const RESYNC_QUIET_MS = 500, RESYNC_MAX_MS = 120000;
 const ctl = {
-  port: null, writer: null, pending: null, partial: "",
+  port: null, writer: null, pending: null, partial: "", lastRx: 0, dirty: true,
   async connect() {
     this.port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x1209, usbProductId: 0x0001 }] });
     await this.port.open({ baudRate: 115200 });
@@ -170,6 +175,7 @@ const ctl = {
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
+        this.lastRx = performance.now();
         this.partial += value;
         let i;
         while ((i = this.partial.search(/\r?\n/)) >= 0) {
@@ -179,27 +185,57 @@ const ctl = {
         }
       }
     } catch (e) { log("control port: " + e, "bad"); }
+    this.fail(new Error("control port disconnected"));
     setConn(false);
+  },
+  /* End the command in flight with an error. What the device still sends for it is discarded before the next
+     command (dirty), so a late reply can never be taken for the answer to a different command. */
+  fail(err) {
+    const p = this.pending;
+    if (!p) return;
+    this.pending = null; this.dirty = true;
+    clearInterval(p.timer);
+    p.reject(err);
   },
   onLine(line) {
     const p = this.pending;
-    if (!p) { log("? " + line, "dim"); return; }
-    if (line.startsWith("OK") || line.startsWith("ERR")) { this.pending = null; p.resolve({ final: line, lines: p.lines }); }
+    if (!p) { if (!this.dirty) log("? " + line, "dim"); return; }
+    if (line.startsWith("OK") || line.startsWith("ERR")) { this.pending = null; clearInterval(p.timer); p.resolve({ final: line, lines: p.lines }); }
     else if (p.onData && line.startsWith("D ")) p.onData(line);
     else p.lines.push(line);
+  },
+  async resync() {
+    const t0 = performance.now();
+    this.lastRx = t0;
+    while (performance.now() - this.lastRx < RESYNC_QUIET_MS) {
+      if (performance.now() - t0 > RESYNC_MAX_MS) throw new Error("device keeps sending; reconnect it");
+      await new Promise(res => setTimeout(res, 100));
+    }
+    this.partial = ""; this.dirty = false;
+  },
+  send(text, onData) {
+    return new Promise((resolve, reject) => {
+      const p = { resolve, reject, lines: [], onData };
+      this.lastRx = performance.now();
+      p.timer = setInterval(() => {
+        if (this.pending === p && performance.now() - this.lastRx > CMD_SILENCE_MS) this.fail(new Error("no reply from the device (timeout)"));
+      }, 1000);
+      this.pending = p;
+      this.writer.write(new TextEncoder().encode(text + "\n")).catch(e => this.fail(e));
+    });
   },
   queue: Promise.resolve(),
   /* serialised: resolves {final, lines}; rejects on ERR */
   cmd(text, onData, quiet) {
     const run = async () => {
       if (!this.writer) throw new Error("not connected");
+      if (!text.trim() || /[\x00-\x1f\x7f]/.test(text)) throw new Error("command must be one line without control characters");
       if (!quiet) log("> " + text);
       let r;
       for (let tries = 0; ; tries++) {
-        r = await new Promise((resolve, reject) => {
-          this.pending = { resolve, reject, lines: [], onData };
-          this.writer.write(new TextEncoder().encode(text + "\n")).catch(reject);
-        });
+        if (this.dirty) await this.resync();
+        if (!this.writer) throw new Error("not connected");
+        r = await this.send(text, onData);
         if (!r.final.startsWith("ERR 11 ") || tries >= 15) break;      /* SH7058 still leaving reset */
         await new Promise(res => setTimeout(res, 200));
       }
@@ -222,7 +258,7 @@ function setConn(on) {
 $("bConn").onclick = async () => {
   if (!("serial" in navigator)) { alert("Web Serial needs Chrome or Edge (open this file directly or via localhost)."); return; }
   try {
-    await ctl.connect(); setConn(true);
+    await ctl.connect(); ctl.dirty = true; setConn(true);
     const v = await ctl.cmd("ver"); $("sVer").textContent = v.final.slice(3);
     await poll();
   } catch (e) { log(String(e), "bad"); }
@@ -269,14 +305,32 @@ $("bClk").onclick = () => resetLike("clk " + $("clkSel").value);
 $("bReset").onclick = () => resetLike("reset");
 
 /* ---------------- dump ---------------- */
-/* Reasons a dump looks like a floating/stuck bus rather than flash contents (same rules as host/shdev.py). */
+/* Address bits that make no difference (d[i] === d[i ^ (1 << k)] for every i): an open or stuck address ball
+   returns the same half of the MAT twice, both passes match and the CRC is consistent. Same rule as
+   dead_address_lines() in host/shdev.py. */
+function deadAddressLines(d) {
+  const n = d.length, dead = [];
+  if (n < 2 || (n & (n - 1))) return dead;
+  for (let k = 0; (1 << k) < n; k++) {
+    const bit = 1 << k; let same = true;
+    for (let i = 0; i < n && same; i++) if (!(i & bit) && d[i] !== d[i | bit]) same = false;
+    if (same) dead.push(k);
+  }
+  return dead;
+}
+/* Reasons a dump looks like a faulty bus rather than flash contents (same rules as host/shdev.py). */
 function assess(d) {
   const hist = new Uint32Array(256); let orv = 0, andv = 0xFF;
   for (const b of d) { hist[b]++; orv |= b; andv &= b; }
   const distinct = hist.reduce((n, h) => n + (h ? 1 : 0), 0), r = [];
   if (distinct === 1) r.push(`every byte is 0x${hex2(d[0])} (floating/undriven bus, or a blank MAT)`);
   else if (distinct < 16) r.push(`only ${distinct} distinct byte values`);
-  if (distinct > 1) { const st = []; for (let i = 0; i < 8; i++) if (!(((orv ^ andv) >> i) & 1)) st.push(`D${i}=${(andv >> i) & 1}`); if (st.length) r.push("data line(s) never change: " + st.join(", ")); }
+  if (distinct > 1) {
+    const st = []; for (let i = 0; i < 8; i++) if (!(((orv ^ andv) >> i) & 1)) st.push(`D${i}=${(andv >> i) & 1}`);
+    if (st.length) r.push("data line(s) never change: " + st.join(", "));
+    const dead = deadAddressLines(d);
+    if (dead.length) r.push("address line(s) have no effect, the image repeats: " + dead.map(k => "A" + k).join(", "));
+  }
   return r;
 }
 async function readMat(mat, pass, total) {
@@ -318,19 +372,19 @@ $("bDump").onclick = async () => {
       const bad = assess(a);
       let forced = false;
       if (bad.length) {
-        forced = confirmTyped("save suspect dump", "save a dump that does NOT look like real flash contents:\n - " + bad.join("\n - ") + "\n(only correct if the MAT really is blank)");
+        forced = confirmTyped("save suspect dump", "save a dump that does NOT look like real flash contents:\n - " + bad.join("\n - ") + "\n(only correct if the MAT really is blank; a repeating image means a bad address-ball joint)");
         if (!forced) {
-          $("dumpRes").innerHTML = `<span class="bad">NOT SAVED: dump looks like a floating/stuck bus</span><br>${bad.join("<br>")}<br>Downloaded as .suspect for inspection.`;
+          $("dumpRes").innerHTML = `<span class="bad">NOT SAVED: dump failed the plausibility checks</span><br>${bad.map(esc).join("<br>")}<br>Downloaded as .suspect for inspection.`;
           download(name + ".suspect", a); showHex(a, name + ".suspect");
           throw new Error("suspect dump");
         }
       }
       lastDump = { data: a, name, sha: ha };
-      $("dumpRes").innerHTML = (forced ? `<span class="bad">FORCED: ${bad.join("; ")}</span><br>` : `<span class="ok">OK: 2 identical passes</span> `) + `(${secs} s)<br>sha256 ${ha}<br>crc32 ${crc32(a).toString(16).padStart(8, "0")}`;
+      $("dumpRes").innerHTML = (forced ? `<span class="bad">FORCED: ${bad.map(esc).join("; ")}</span><br>` : `<span class="ok">OK: 2 identical passes</span> `) + `(${secs} s)<br>sha256 ${ha}<br>crc32 ${crc32(a).toString(16).padStart(8, "0")}`;
       download(name, a); download(name + ".sha256", `${ha}  ${name}${forced ? "  # FORCED: failed plausibility check" : ""}\n`, "text/plain");
       showHex(a, name); $("bSaveAgain").disabled = false;
     }
-  } catch (e) { if (e.message !== "suspect dump") $("dumpRes").innerHTML = `<span class="bad">${e.message}</span>`; }
+  } catch (e) { if (e.message !== "suspect dump") $("dumpRes").innerHTML = `<span class="bad">${esc(e.message)}</span>`; }
   $("dumpBar").style.width = "0"; busy = false; poll();
 };
 $("bSaveAgain").onclick = () => lastDump && download(lastDump.name, lastDump.data);
@@ -375,7 +429,7 @@ $("bPoke").onclick = async () => {
 $("bAudRst").onclick = () => ctl.cmd("aud reset").then(() => $("audRes").textContent = "AUD reset").catch(e => $("audRes").textContent = e.message);
 $("bIdcode").onclick = () => ctl.cmd("jtag idcode").then(r => {
   const v = r.final.slice(3);
-  $("idRes").innerHTML = v + (v === "001d200f" ? ' <span class="ok">SH7058 ✓</span>' : ' <span class="warn">unexpected (SH7058 = 001d200f)</span>');
+  $("idRes").innerHTML = esc(v) + (v === "001d200f" ? ' <span class="ok">SH7058 ✓</span>' : ' <span class="warn">unexpected (SH7058 = 001d200f)</span>');
 }).catch(e => $("idRes").textContent = e.message);
 const sendRaw = () => { const t = $("raw").value.trim();
   if (/^(arm|erase|prog)\b/i.test(t)) { log("raw refuses arm/erase/prog: use the Program / erase panel (typed confirmation)", "bad"); return; }
@@ -389,13 +443,13 @@ function confirmTyped(what, explain) {
   const got = prompt(`${msg}\n\nType exactly:  ${want}`);
   return got === want;
 }
-async function arm() { await ctl.cmd("arm " + ARM_TOKEN); return performance.now(); }
+async function arm() { await ctl.cmd("arm " + ARM_TOKEN); }
 $("bErase").onclick = async () => {
   const mat = $("pgMat").value;
   if (!canWrite(lastStatus) || !confirmTyped(`erase ${mat} mat`)) return;
   busy = true; renderStatus(); $("pgRes").textContent = "erasing (up to 40 s)…";
   try { await arm(); await ctl.cmd("erase " + mat); $("pgRes").innerHTML = '<span class="ok">erase OK</span>'; }
-  catch (e) { $("pgRes").innerHTML = `<span class="bad">${e.message}</span>`; }
+  catch (e) { $("pgRes").innerHTML = `<span class="bad">${esc(e.message)}</span>`; }
   busy = false; poll();
 };
 $("bProg").onclick = async () => {
@@ -406,18 +460,18 @@ $("bProg").onclick = async () => {
   if (!canWrite(lastStatus) || !confirmTyped(`program ${mat} mat`)) return;
   busy = true; renderStatus();
   try {
-    let armedAt = await arm(), done = 0, skipped = 0;
+    await arm();                       /* the first page turns this into a prog-only window that each page extends */
+    let done = 0, skipped = 0;
     const pages = Math.ceil(data.length / 128);
     for (let p = 0; p < pages; p++) {
       const page = new Uint8Array(128).fill(0xFF); page.set(data.subarray(p * 128, p * 128 + 128));
       if (page.every(b => b === 0xFF)) { skipped++; continue; }      /* erased state already */
-      if (performance.now() - armedAt > 20000) armedAt = await arm();
       await ctl.cmd(`prog ${mat} ${(p * 128).toString(16)} ${[...page].map(hex2).join("")}`, null, true);
       done++;
       if ((p & 15) === 0) { $("pgBar").style.width = (p * 100 / pages) + "%"; $("pgRes").textContent = `page ${p}/${pages}`; }
     }
     $("pgRes").innerHTML = `<span class="ok">programmed ${done} pages (${skipped} blank skipped)</span>. Now dump and compare.`;
-  } catch (e) { $("pgRes").innerHTML = `<span class="bad">${e.message}</span>`; }
+  } catch (e) { $("pgRes").innerHTML = `<span class="bad">${esc(e.message)}</span>`; }
   $("pgBar").style.width = "0"; busy = false; poll();
 };
 
