@@ -12,9 +12,10 @@ The on-board RP2350B does all of the following:
 | `src/` | firmware (pico-sdk 2.2.0) |
 | `boards/shdev_stampxl.h` | board definition: Stamp XL = RP2350B, 16 MB flash, 12 MHz crystal (module LDO disabled; board +3V3) |
 | `PROTOCOL.md` | CDC0 command protocol, error codes, MODE_SENSE table, interlocks |
-| `host/shdev.py` | CLI (pyserial): `status`, `reset`, `clk`, `dump user out.bin` (reads twice, compares, refuses floating-bus-looking dumps unless `--force`), `peek`, `poke`, `idcode`, `raw` (refuses arm/erase/prog) |
-| `web/index.html` | Web Serial UI (Chrome/Edge, works from `file://`), no dependencies |
-| `test/run_tests.sh` | host unit tests (built in a temp dir): MODE_SENSE decoder with leakage/ADC model, CRC32, protocol parser and interlocks incl. the JTAG IR allowlist (mock board), host CLI parsing + dump plausibility |
+| `host/shdev.py` | CLI (pyserial): `status`, `reset`, `clk`, `dump user out.bin` (reads twice, compares, refuses dumps that look like a floating bus, stuck data lines or a dead address line unless `--force`), `peek`, `poke`, `idcode`, `raw` (refuses arm/erase/prog) |
+| `web/index.html` | Web Serial UI (Chrome/Edge, works from `file://`), no dependencies. Tabs for dumping, debugging and writing, each with a list of what the board still needs. `index.html?sim` runs the firmware in the page with no hardware. |
+| `sim/` | simulator: the firmware sources built against a model of the board and the SH7058 (see `sim/README.md`); `web/sim/shdev-sim.js` is its browser build |
+| `test/run_tests.sh` | host unit tests (built in a temp dir, non-zero exit on any failure): MODE_SENSE decoder with leakage/ADC model, CRC32, protocol parser, arm state and the JTAG IR allowlist (`test_host.c`); the reset and mode-latch interlocks of `src/board.c` against a simulated board (`test_board.c`, `stubs/`); host CLI parsing, dump plausibility and resynchronisation (`host/test_shdev.py`); the whole firmware end to end against the simulator (`test_sim.c`, Linux); web UI control-port logic, readiness lists and dump checks (`test_web.js`, needs Node.js) |
 | `build/shdev.uf2` | built image. Flash it by holding BOOTSEL, plugging in USB, and copying the file to the RP2350 drive. |
 
 ## Build
@@ -37,7 +38,8 @@ ninja -C build
 ## Interlocks in one paragraph
 * Every bus, AUD or JTAG operation needs a firmware reset since boot whose latched switch state still matches, plus a settled reset: release + 560 ms MAX811 maximum + margin.
 * The PROM operations also need a 6 MHz clock and a driven data bus.
-* Writes need FWE high plus `arm`. That covers `erase`/`prog`, and `aud write` in modes 6/8.
+* Writes need FWE high plus `arm`. That covers `erase`/`prog`, and `aud write` in modes 6/8. An arm covers one
+  action; a `prog` run keeps a prog-only window open. See PROTOCOL.md.
 * So does a reset or clock change while FWE is high in a CPU-running mode.
 * So does any JTAG instruction other than IDCODE/BYPASS/SAMPLE.
 * `raw` in the CLI and web UI can't send `arm`; only the typed-confirmation paths can.

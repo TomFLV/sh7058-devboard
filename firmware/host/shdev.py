@@ -57,8 +57,25 @@ def assemble(lines, base, length):
     return bytes(buf)
 
 
+def dead_address_lines(data):
+    """Address bits that make no difference: data[i] == data[i ^ (1 << k)] for every i.
+
+    An open or stuck address ball on the BGA returns the same half of the MAT twice. Both passes then match and
+    the CRC is consistent, so only this check can tell. Real firmware never repeats like that. The length must
+    be a power of two (both MATs are)."""
+    n = len(data)
+    if n < 2 or n & (n - 1):
+        return []
+    dead = []
+    for k in range(n.bit_length() - 1):
+        step = 1 << k
+        if all(data[j:j + step] == data[j + step:j + 2 * step] for j in range(0, n, 2 * step)):
+            dead.append(k)
+    return dead
+
+
 def assess(data):
-    """Reasons a dump looks like a floating/stuck bus rather than real flash contents (empty list = plausible)."""
+    """Reasons a dump looks like a faulty bus rather than real flash contents (empty list = plausible)."""
     reasons = []
     if not data:
         return ["empty"]
@@ -78,6 +95,9 @@ def assess(data):
         stuck = [f"D{i}={1 if andv >> i & 1 else 0}" for i in range(8) if (orv ^ andv) >> i & 1 == 0]
         if stuck:
             reasons.append("data line(s) never change: " + ", ".join(stuck))
+        dead = dead_address_lines(data)
+        if dead:
+            reasons.append("address line(s) have no effect, the image repeats: " + ", ".join(f"A{k}" for k in dead))
     return reasons
 
 
@@ -113,21 +133,50 @@ def find_port():
     raise ShdevError("shdev not found (use --port)")
 
 
+def check_command(cmd):
+    """One call sends exactly one command line: no control characters, so nothing can be smuggled in after it."""
+    if not cmd.strip() or any(ord(c) < 0x20 or ord(c) == 0x7F for c in cmd):
+        raise ShdevError("command must be one non-empty line without control characters")
+    return cmd
+
+
 class Shdev:
+    RESYNC_QUIET_S = 0.5       # the device is idle once it has sent nothing for this long
+    RESYNC_MAX_S = 120         # an abandoned 1 MB read keeps streaming for about a minute
+
     def __init__(self, port):
         import serial
         self.s = serial.Serial(port, 115200, timeout=60)
-        self.s.reset_input_buffer()
+        self.dirty = True      # unknown state on connect: drain before the first command
+
+    def _resync(self):
+        """Discard whatever an abandoned command is still sending, so replies cannot be attributed to the wrong
+        command."""
+        old, self.s.timeout = self.s.timeout, self.RESYNC_QUIET_S
+        try:
+            end = time.time() + self.RESYNC_MAX_S
+            while self.s.read(4096):
+                if time.time() > end:
+                    raise ShdevError("device keeps sending; cannot resynchronise")
+        finally:
+            self.s.timeout = old
+        self.dirty = False
 
     def lines(self, cmd):
+        check_command(cmd)
+        if self.dirty:
+            self._resync()
+        self.dirty = True      # stays set if the caller stops before the final line, or on timeout
         self.s.write((cmd + "\n").encode())
         while True:
             ln = self.s.readline().decode(errors="replace").strip()
             if not ln:
                 raise ShdevError(f"timeout waiting for reply to {cmd!r}")
-            yield ln
             if ln.startswith("OK") or ln.startswith("ERR"):
+                self.dirty = False
+                yield ln
                 return
+            yield ln
 
     def cmd(self, cmd, busy_wait_s=3.0):
         end = time.time() + busy_wait_s
@@ -181,8 +230,8 @@ def cmd_dump(dev, mat, path, force=False):
         if not force:
             with open(path + ".suspect", "wb") as f:
                 f.write(data)
-            raise ShdevError(f"refused to save as good; raw data kept in {path}.suspect (use --force if the MAT "
-                             f"really is blank)")
+            raise ShdevError(f"refused to save as good; raw data kept in {path}.suspect (use --force only if the "
+                             f"MAT really is blank; a repeating image means a bad address-ball joint)")
     with open(path, "wb") as f:
         f.write(data)
     with open(path + ".sha256", "w") as f:
@@ -220,7 +269,7 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="op", required=True)
     sub.add_parser("status")
     d = sub.add_parser("dump"); d.add_argument("mat", choices=MAT_SIZE); d.add_argument("out")
-    d.add_argument("--force", action="store_true", help="save even if the dump looks like a floating bus / blank")
+    d.add_argument("--force", action="store_true", help="save even if the dump fails the plausibility checks")
     rs = sub.add_parser("reset"); rs.add_argument("ms", nargs="?", default="a")
     ck = sub.add_parser("clk"); ck.add_argument("sel", choices=["auto", "10m", "6m", "off"])
     p = sub.add_parser("peek"); p.add_argument("size", choices="bwl"); p.add_argument("addr")
@@ -254,7 +303,7 @@ def main(argv=None):
             v = int(dev.cmd("jtag idcode")[3:], 16)
             print(f"{v:08x}" + ("  (SH7058 SDIDR, as expected)" if v == 0x001D200F else "  (UNEXPECTED; SH7058 = 001d200f)"))
         elif a.op == "raw":
-            if a.line.split()[:1] and a.line.split()[0].lower() in RAW_FORBIDDEN:
+            if check_command(a.line).split()[0].lower() in RAW_FORBIDDEN:
                 raise ShdevError("raw refuses arm/erase/prog: use the web UI (typed confirmation) for flash writes")
             for ln in dev.lines(a.line):
                 print(ln)

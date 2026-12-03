@@ -32,13 +32,15 @@ void clk_init(void) {
 
 int clk_set_hz(uint32_t hz) {
     uint32_t sys = clock_get_hz(clk_sys);
+    /* Integer divider only: exact frequency, 50 % duty. Checked BEFORE touching the running clock, so a refused
+     * request leaves the output and clk_hz() exactly as they were. */
+    if (hz && (sys % (2 * hz) || sys / (2 * hz) > 0xFFFF)) return -1;
     pio_sm_set_enabled(pio, sm, false);
     if (hz == 0) {
         pio_sm_exec(pio, sm, pio_encode_set(pio_pins, 0));
         cur_hz = 0;
         return 0;
     }
-    if (sys % (2 * hz)) return -1;           /* integer divider only: exact frequency, 50 % duty */
     pio_sm_set_clkdiv_int_frac8(pio, sm, (uint16_t)(sys / (2 * hz)), 0);
     pio_sm_restart(pio, sm);
     pio_sm_exec(pio, sm, pio_encode_jmp(offset));

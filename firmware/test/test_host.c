@@ -1,5 +1,5 @@
-/* Host unit tests for the hardware-free parts: MODE_SENSE decoder, CRC32, protocol parser.
- * Build: cc -I../src -DSHDEV_FW_VERSION='"test"' test_host.c ../src/{modesense,proto,crc32}.c -lm */
+/* Host unit tests for the hardware-free parts: MODE_SENSE decoder, CRC32, protocol parser and arm state.
+ * Build: see run_tests.sh. */
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -147,8 +147,30 @@ int main(void) {
     char bad[400] = "prog user 101 ";
     strcat(bad, pg + 14);
     cmd(bad); CHECK(!strncmp(last(), "ERR 1", 5));                                 /* not 128-aligned */
+    /* the first page turned the arm into a prog-only window for the user MAT: nothing else may use it */
+    CHECK(proto_arm_state() == 2 && !proto_armed() && !proto_take_arm());
+    cmd("erase user"); CHECK(!strncmp(last(), "ERR 3", 5) && called_erase == 1);
+    cmd("jtag shift ir 4 03"); CHECK(!strncmp(last(), "ERR 3", 5));
+    { char other[400] = "prog boot 100 "; strcat(other, pg + 14);
+      cmd(other); CHECK(!strncmp(last(), "ERR 3", 5) && called_prog == 1); }       /* other MAT: not covered */
+    now += ARM_WINDOW_MS - 1;
+    cmd(pg); CHECK(!strcmp(last(), "OK") && called_prog == 2);                      /* same MAT: page extends it */
+    now += ARM_WINDOW_MS - 1;
+    cmd(pg); CHECK(!strcmp(last(), "OK") && called_prog == 3);
+    { char fail[400] = "prog user 100 ";                                            /* a failing page ends the run */
+      for (int i = 0; i < 128; i++) strcat(fail, "00");
+      cmd(fail); CHECK(!strncmp(last(), "ERR 1", 5) && called_prog == 4 && proto_arm_state() == 0); }
+    cmd(pg); CHECK(!strncmp(last(), "ERR 3", 5) && called_prog == 4);
+    cmd("arm " ARM_TOKEN);
+    cmd(pg); CHECK(!strcmp(last(), "OK") && called_prog == 5);
     now += ARM_WINDOW_MS + 1;
-    cmd(pg); CHECK(!strncmp(last(), "ERR 3", 5) && called_prog == 1);               /* arm expired */
+    cmd(pg); CHECK(!strncmp(last(), "ERR 3", 5) && called_prog == 5);               /* window expired */
+    /* an expired arm stays expired when the millisecond counter wraps back into the window */
+    cmd("arm " ARM_TOKEN);
+    now += ARM_WINDOW_MS + 1;
+    proto_poll();
+    now -= ARM_WINDOW_MS + 1;
+    cmd("erase user"); CHECK(!strncmp(last(), "ERR 3", 5) && called_erase == 1 && proto_arm_state() == 0);
     cmd("fstatus"); CHECK(!strcmp(last(), "OK 80"));
     cmd("aud read w 1000"); CHECK(!strcmp(last(), "OK 5678"));
     cmd("aud read l FFFF8000"); CHECK(!strcmp(last(), "OK 12345678"));
@@ -171,8 +193,16 @@ int main(void) {
     cmd("jtag shift ir 3 07"); CHECK(!strncmp(last(), "ERR 1", 5));                /* < 4 bits: ambiguous */
     cmd("arm " ARM_TOKEN);
     cmd("jtag shift ir 4 03"); CHECK(!strncmp(last(), "OK", 2));                   /* armed: allowed */
+    cmd("jtag shift ir 4 03"); CHECK(!strncmp(last(), "ERR 3", 5));                /* ...once per arm */
     cmd("jtag shift dr 32 00000000"); CHECK(!strncmp(last(), "OK", 2));            /* DR shifts never gated */
-    now += ARM_WINDOW_MS + 1;
+    cmd("arm " ARM_TOKEN);
+    cmd("jtag shift ir 4 0e"); CHECK(!strncmp(last(), "OK", 2) && proto_arm_state() == 1);   /* safe IR keeps it */
+    proto_disarm(); CHECK(proto_arm_state() == 0);
+    /* a known command with the wrong argument count is ERR 1, not "unknown command" */
+    cmd("reset 1 2"); CHECK(!strncmp(last(), "ERR 1", 5));
+    cmd("aud"); CHECK(!strncmp(last(), "ERR 1", 5));
+    cmd("jtag"); CHECK(!strncmp(last(), "ERR 1", 5));
+    cmd("jtag shift"); CHECK(!strncmp(last(), "ERR 1", 5));
     /* new error texts exist */
     CHECK(strstr(proto_err_text(E_BUSY), "busy") && strstr(proto_err_text(E_LATCH), "reset") &&
           strstr(proto_err_text(E_FLOAT), "floating"));

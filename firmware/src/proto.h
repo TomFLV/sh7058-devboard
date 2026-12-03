@@ -44,8 +44,14 @@ bool jtag_ir_safe(int code);
 const char *proto_err_text(int e);
 void proto_init(const proto_ops *ops);
 void proto_line(const char *line, out_fn out); /* handle one complete command line */
-bool proto_armed(void);                        /* arm token given within ARM_WINDOW_MS, unused */
+/* Arm: `arm <token>` grants ONE dangerous action within ARM_WINDOW_MS. erase, a risky reset/clk, an AUD write
+ * with FWE high and an unsafe JTAG IR load each take it (single use). The first `prog` page turns it into a
+ * prog-only window for that MAT, extended by each successful page; nothing else can use that window. */
+bool proto_armed(void);                        /* an unused general arm is pending */
+bool proto_take_arm(void);                     /* consume the pending general arm; false if there is none */
+int  proto_arm_state(void);                    /* 0 none, 1 general arm pending, 2 prog-only window open */
 void proto_disarm(void);
+void proto_poll(void);                         /* call regularly: expires the arm even if nobody asks */
 
 /* helpers (exported for tests) */
 bool parse_hex_u32(const char *s, uint32_t *v);
