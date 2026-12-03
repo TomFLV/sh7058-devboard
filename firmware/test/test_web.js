@@ -6,16 +6,19 @@ const html = fs.readFileSync(path.join(__dirname, "..", "web", "index.html"), "u
 const src = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]).join("\n");
 const els = {};
 const el = () => ({ style: {}, className: "", textContent: "", innerHTML: "", value: "", files: [], childNodes: [], disabled: false,
+  hidden: false, dataset: {}, classList: { toggle() { return false; }, add() {}, remove() {} },
   appendChild() {}, removeChild() {}, addEventListener() {}, scrollTop: 0, scrollHeight: 0, checked: false });
 const sandbox = {
-  document: { getElementById: id => els[id] || (els[id] = el()), createElement: el },
+  document: { getElementById: id => els[id] || (els[id] = el()), createElement: el, createTextNode: t => ({ textContent: t }),
+              querySelectorAll: () => [], querySelector: () => null, body: el(), head: el() },
+  location: { search: "" }, URLSearchParams,
   navigator: {}, performance, setTimeout, setInterval: () => 0, clearInterval: () => {}, console, TextEncoder, TextDecoder,
   crypto: globalThis.crypto, prompt: () => null, alert: () => {}, URL, Blob,
 };
 sandbox.window = sandbox;
 vm.createContext(sandbox);
-vm.runInContext(src + "\n;globalThis.__t = { ctl, assess, deadAddressLines, esc };", sandbox);
-const { ctl, assess, deadAddressLines, esc } = sandbox.__t;
+vm.runInContext(src + "\n;globalThis.__t = { ctl, assess, deadAddressLines, esc, readiness, ready };", sandbox);
+const { ctl, assess, deadAddressLines, esc, readiness, ready } = sandbox.__t;
 let fails = 0;
 const check = (c, what) => { if (!c) { console.log("FAIL " + what); fails++; } };
 
@@ -31,6 +34,15 @@ check(assess(rep).some(r => r.includes("A11")), "assess reports the address line
 check(assess(real).length === 0, "real image passes");
 check(assess(new Uint8Array(4096).fill(0xFF)).length === 1, "blank image: one reason, no address-line noise");
 check(esc('<img src=x onerror="a()">&\'') === "&lt;img src=x onerror=&quot;a()&quot;&gt;&amp;&#39;", "esc");
+
+// --- readiness lists: what the buttons follow
+const st = o => Object.assign({ mode: "PROM", bits: "0011", latched: "0011", fwe: "0", clk: "6000000", ready_in_ms: "0" }, o);
+check(ready("dump", st({})) && !ready("write", st({})) && !ready("debug", st({})), "PROM + FWE low: dump only");
+check(!ready("dump", st({ fwe: "1", bits: "1011", latched: "1011" })) && ready("write", st({ fwe: "1", bits: "1011", latched: "1011" })), "PROM + FWE high: write only");
+check(!ready("dump", st({ clk: "10000000" })) && !ready("dump", st({ latched: "0110" })) && !ready("dump", st({ ready_in_ms: "300" })), "dump needs 6 MHz, a latched mode and a settled reset");
+check(!ready("dump", null) && !ready("write", null) && !ready("debug", null) && readiness("dump", null).length === 6, "nothing is ready when disconnected");
+check(ready("debug", st({ mode: "RUN", bits: "0110", latched: "0110", clk: "10000000" })) && !ready("debug", st({ mode: "RUN", bits: "0110", latched: "0110", clk: "0" })), "debug needs a CPU mode and a running clock");
+check(!ready("dump", st({ bits: "????", latched: "????" })), "unreadable switches are never ready");
 
 // --- control port
 (async () => {

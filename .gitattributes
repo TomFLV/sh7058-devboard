@@ -1,2 +1,4 @@
 # Shell scripts must keep LF endings on every platform, or sh cannot run them.
 *.sh text eol=lf
+# Build product of firmware/sim/build_wasm.sh.
+firmware/web/sim/shdev-sim.js -diff linguist-generated

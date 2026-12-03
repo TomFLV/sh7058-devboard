@@ -59,7 +59,8 @@ Status: rev D is routed. DRC and schematic parity are clean, and the design was 
 | `firmware/src/board.h` | The RP2350 GPIO map. **It must match `gen/design.py`**: GPIO n is on Stamp XL pad n+1 for GPIO0–29 and pad n+11 for GPIO30–47. |
 | `firmware/PROTOCOL.md` | USB CDC command protocol, error codes, mode-sense table and interlocks. |
 | `firmware/host/shdev.py` | Host CLI: `status`, `reset`, `clk`, `dump`, `peek`/`poke`, `idcode`. |
-| `firmware/web/index.html` | Web Serial UI with no dependencies. |
+| `firmware/web/index.html` | Web Serial UI with no dependencies. `?sim` loads `web/sim/shdev-sim.js`. |
+| `firmware/sim/` | Simulator: the unmodified firmware sources against a model of the board and SH7058. Used by `test/test_sim.c` and by the web UI's `?sim` mode. **Rebuild `web/sim/shdev-sim.js` with `sim/build_wasm.sh` after changing `src/` or `sim/`.** It is a functional model, not proof of hardware behaviour. |
 | `REWORK_PLAN.md` | Design rationale: manual references, the mode table, and the dump paths ranked. |
 | `VALIDATION_revD.md` | The current review: confirmed facts, defects fixed, and known limits that still need a scope. |
 | `fab/` | Gerbers and drill files (zip), KiCad BOM and placement, and the JLCPCB BOM and CPL. |

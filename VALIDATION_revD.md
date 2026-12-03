@@ -75,8 +75,10 @@ A read of the firmware, host CLI and web UI against PROTOCOL.md found the follow
 | F10 | Auto-program data cycles were 2 us apart. | 20 us: tnxtc applies between the data bytes too (Fig. 23.36). |
 | F11 | Smaller items: `ERR 9` for known commands with wrong arguments; any nibble with bit 0 set counted as AUD Ready (a floating bus reads 1111); `clk_set_hz` stopped the clock before validating; a long `reset` stalled USB; ready time wrapped after 24.8 days. | Fixed; see `PROTOCOL.md`. |
 
-Verification: firmware builds with pico-sdk 2.2.0 without warnings in `src/`; `test/run_tests.sh` passes. None of
-this has run on hardware. `prom.c`, `aud.c` and `clk.c` still have no host tests.
+Verification: firmware builds with pico-sdk 2.2.0 without warnings in `src/`; `test/run_tests.sh` passes. It
+includes `test_sim.c`, which runs the whole firmware (`prom.c`, `aud.c` and `clk.c` included) against the simulated
+board and SH7058 in `firmware/sim`. That model was written from the same manual sections as the firmware, so it
+checks the logic and the protocol, not the firmware's reading of the manual. None of this has run on hardware.
 
 ## Known limits (accepted or not checkable from documents)
 - **Unused I/O left open.** In MCU modes (2/4/6/8), 108 port pins and 32 AN pins float until firmware configures
